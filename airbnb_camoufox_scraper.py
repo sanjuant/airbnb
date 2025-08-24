@@ -15,7 +15,7 @@ Requirements:
 
 Example usage:
     python airbnb_camoufox_scraper.py \
-        --url "https://www.airbnb.fr/s/France/homes?checkin=2026-07-25&checkout=2026-08-01&adults=4&children=2&infants=1&price_min=1000&price_max=2000&price_filter_input_type=2&price_filter_num_nights=7&room_types%5B%5D=Entire%20home%2Fapt&amenities%5B%5D=7&amenities%5B%5D=5&search_by_map=true&ne_lat=44.6337&ne_lng=4.7195&sw_lat=44.3421&sw_lng=4.3667&currency=EUR" \
+        --url "https://www.airbnb.fr/s/France/homes?refinement_paths[]=%2Fhomes&checkin=2026-07-25&checkout=2026-08-01&date_picker_type=calendar&adults=4&guests=1&search_type=filter_change&flexible_trip_lengths[]=one_week&monthly_start_date=2025-09-01&monthly_length=3&monthly_end_date=2025-12-01&price_filter_input_type=2&price_filter_num_nights=7&channel=EXPLORE&zoom_level=11&acp_id=9f6ca1c7-be74-42c1-9a76-34375094d13c&source=structured_search_input_header&place_id=ChIJMVd4MymgVA0R99lHx5Y__Ws&query=France&search_mode=regular_search&ne_lat=44.63371450672194&ne_lng=4.719514708871543&sw_lat=44.342057664396116&sw_lng=4.36673258072787&zoom=11.35782429407908&search_by_map=true&children=2&infants=1&amenities[]=7&amenities[]=5&selected_filter_order[]=amenities%3A7&selected_filter_order[]=amenities%3A5&selected_filter_order[]=price_min%3A1000&selected_filter_order[]=price_max%3A2000&selected_filter_order[]=room_types%3AEntire home%2Fapt&selected_filter_order[]=min_bedrooms%3A2&selected_filter_order[]=min_beds%3A3&selected_filter_order[]=min_bathrooms%3A2&update_selected_filters=true&price_min=1000&price_max=2000&room_types[]=Entire home%2Fapt&min_bedrooms=2&min_beds=3&min_bathrooms=2&pagination_search=true" \
         -o results.json
 
 The resulting JSON will include a ``scraped_at`` timestamp, the canonical
@@ -61,6 +61,11 @@ class Listing:
     price: Optional[Dict[str, Optional[str]]]
     rating: Optional[float] = None
     reviewsCount: Optional[int] = None
+    guests: Optional[int] = None
+    bedrooms: Optional[int] = None
+    beds: Optional[int] = None
+    bathrooms: Optional[float] = None
+    location: Optional[str] = None
 
 
 def parse_listing_element(text: str) -> Dict[str, Optional[str]]:
@@ -100,7 +105,130 @@ def parse_listing_element(text: str) -> Dict[str, Optional[str]]:
     return result
 
 
-def scrape_listings_from_page(page) -> List[Listing]:
+def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
+    """Scrape detailed information from an individual listing page.
+
+    This function navigates to a listing's detail page and extracts additional
+    information like number of guests, bedrooms, beds, bathrooms, and location.
+
+    Parameters
+    ----------
+    page : playwright.sync_api.Page
+        The Playwright page instance.
+    listing_url : str
+        The URL of the individual listing to scrape.
+
+    Returns
+    -------
+    dict
+        A dictionary with detailed listing information.
+    """
+    details: Dict[str, Optional[str]] = {}
+
+    try:
+        # Navigate to the listing detail page
+        page.goto(listing_url)
+        page.wait_for_load_state('networkidle')
+        time.sleep(2)  # Allow JavaScript to render content
+
+        # Extract number of guests, bedrooms, beds, bathrooms
+        # Look for the accommodation details section
+        accommodation_info = page.query_selector_all('[data-section-id="OVERVIEW_DEFAULT"]')
+
+        # Try multiple selectors for accommodation details
+        detail_selectors = [
+            'li:has-text("voyageurs")', 'li:has-text("guests")',
+            'li:has-text("chambres")', 'li:has-text("bedrooms")',
+            'li:has-text("lits")', 'li:has-text("beds")',
+            'li:has-text("salle")', 'li:has-text("bain")', 'li:has-text("bathroom")'
+        ]
+
+        # Get all text content from the page to parse accommodation details
+        page_text = page.inner_text('body')
+
+        # Parse guests
+        guests_match = re.search(r'(\d+)\s*(?:voyageurs?|guests?)', page_text, re.IGNORECASE)
+        if guests_match:
+            details['guests'] = guests_match.group(1)
+
+        # Parse bedrooms
+        bedrooms_match = re.search(r'(\d+)\s*(?:chambres?|bedrooms?)', page_text, re.IGNORECASE)
+        if bedrooms_match:
+            details['bedrooms'] = bedrooms_match.group(1)
+
+        # Parse beds
+        beds_match = re.search(r'(\d+)\s*(?:lits?|beds?)', page_text, re.IGNORECASE)
+        if beds_match:
+            details['beds'] = beds_match.group(1)
+
+        # Parse bathrooms (can be decimal like 1.5)
+        bathrooms_match = re.search(r'(\d+(?:[.,]\d+)?)\s*(?:salles?\s*de\s*bains?|bathrooms?)', page_text, re.IGNORECASE)
+        if bathrooms_match:
+            details['bathrooms'] = bathrooms_match.group(1).replace(",", ".")
+
+        # Try to extract location from the "Où se situe le logement" section first
+        try:
+            location_heading = page.query_selector('h2:has-text("Où se situe le logement")')
+            if location_heading:
+                # Look for the location text in the parent's next sibling
+                parent_section = location_heading.evaluate('el => el.closest("section")')
+                if parent_section:
+                    location_div = page.query_selector('section:has(h2:has-text("Où se situe le logement")) + div')
+                    if location_div:
+                        location_text = location_div.inner_text().strip()
+                        if location_text:
+                            details['location'] = location_text
+        except:
+            pass
+        
+        # Alternative approach: look for location in text content  
+        if not details.get('location'):
+            # Search for location patterns in page text
+            location_patterns = [
+                r'Où se situe le logement.*?([A-Z][^,\n]+(?:,\s*[A-Z][^,\n]+)*(?:,\s*France)?)',
+                r'situe.*?à\s+([A-Z][^,\n]+(?:,\s*[A-Z][^,\n]+)*)',
+                r'([A-Z][a-zA-ZÀ-ÿ\-\s]+,\s*[A-Z][a-zA-ZÀ-ÿ\-\s]+,\s*France)'
+            ]
+            
+            for pattern in location_patterns:
+                location_match = re.search(pattern, page_text, re.MULTILINE | re.DOTALL)
+                if location_match:
+                    details['location'] = location_match.group(1).strip()
+                    break
+
+        # If still not found, try title and breadcrumb approach
+        if not details.get('location'):
+            location_selectors = [
+                'h1', '[data-section-id="TITLE_DEFAULT"] h1',
+                '[data-testid="listing-name"]', '.listing-name'
+            ]
+
+            for selector in location_selectors:
+                location_element = page.query_selector(selector)
+                if location_element:
+                    title_text = location_element.inner_text()
+                    # Extract location after "à" or "in"
+                    location_match = re.search(r'(?:à|in)\s+([^,]+(?:,[^,]+)*)', title_text, re.IGNORECASE)
+                    if location_match:
+                        details['location'] = location_match.group(1).strip()
+                        break
+
+            # If location not found in title, try breadcrumb or other elements
+            if not details.get('location'):
+                breadcrumb_elements = page.query_selector_all('[data-testid="breadcrumb"] a, nav a')
+                if breadcrumb_elements and len(breadcrumb_elements) > 1:
+                    # Usually the location is in the second-to-last breadcrumb item
+                    details['location'] = breadcrumb_elements[-2].inner_text()
+
+    except Exception as e:
+        # If any error occurs, return empty details to avoid crashing
+        print(f"Error scraping details for {listing_url}: {e}")
+        pass
+
+    return details
+
+
+def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing]:
     """Scrape listing information from the currently loaded search page.
 
     This function locates each search result card using the ``itemprop``
@@ -140,6 +268,25 @@ def scrape_listings_from_page(page) -> List[Listing]:
                 price = {"amount": info["price"], "currency": "EUR", "per": "total"}
             rating = float(info["rating"]) if info.get("rating") else None
             reviews = int(info["reviewsCount"]) if info.get("reviewsCount") else None
+
+            # Initialize detail fields
+            guests = None
+            bedrooms = None
+            beds = None
+            bathrooms = None
+            location = None
+
+            # Fetch detailed information if requested
+            if fetch_details and url:
+                full_url = f"https://{url}" if url else None
+                if full_url:
+                    details = scrape_listing_details(page, full_url)
+                    guests = int(details['guests']) if details.get('guests') else None
+                    bedrooms = int(details['bedrooms']) if details.get('bedrooms') else None
+                    beds = int(details['beds']) if details.get('beds') else None
+                    bathrooms = float(details['bathrooms']) if details.get('bathrooms') else None
+                    location = details.get('location')
+
             listings.append(
                 Listing(
                     id=listing_id,
@@ -148,6 +295,11 @@ def scrape_listings_from_page(page) -> List[Listing]:
                     price=price,
                     rating=rating,
                     reviewsCount=reviews,
+                    guests=guests,
+                    bedrooms=bedrooms,
+                    beds=beds,
+                    bathrooms=bathrooms,
+                    location=location,
                 )
             )
         except Exception:
@@ -156,7 +308,7 @@ def scrape_listings_from_page(page) -> List[Listing]:
     return listings
 
 
-def scrape_all_pages(page, max_pages: int = 10) -> List[Listing]:
+def scrape_all_pages(page, max_pages: int = 10, fetch_details: bool = False) -> List[Listing]:
     """Iterate through all search result pages, accumulating listings.
 
     Airbnb's pagination displays numbered pages (1, 2, 3, …) at the bottom of
@@ -179,7 +331,7 @@ def scrape_all_pages(page, max_pages: int = 10) -> List[Listing]:
     all_listings: List[Listing] = []
     current_page = 1
     while True:
-        all_listings.extend(scrape_listings_from_page(page))
+        all_listings.extend(scrape_listings_from_page(page, fetch_details))
         if current_page >= max_pages:
             break
         # Attempt to find the next page link.  Airbnb uses a nav element with
@@ -240,6 +392,7 @@ def run_scraper(
         max_pages: int,
         geoip: bool = False,
         proxy: Optional[str] = None,
+        fetch_details: bool = False,
 ) -> None:
     """Entry point for scraping.  Launches Camoufox, normalises the URL,
     scrapes all pages and writes out a JSON file.
@@ -292,20 +445,48 @@ def run_scraper(
         page.wait_for_load_state('networkidle')
         # Allow some time for Airbnb's client to hydrate results
         time.sleep(2)
-        listings = scrape_all_pages(page, max_pages=max_pages)
+        # First, collect all basic listings without details
+        listings = scrape_all_pages(page, max_pages=max_pages, fetch_details=False)
+        
+        # Save initial results (without details)
+        output_data = {
+            "scraped_at": datetime.datetime.now().isoformat(),
+            "search_url": canonical_url,
+            "count": len(listings),
+            "listings": [asdict(lst) for lst in listings],
+        }
+        with open(output, "w", encoding="utf-8") as f:
+            json.dump(output_data, f, ensure_ascii=False, indent=2)
+        print(f"Saved {len(listings)} listings to {output}")
+        
+        # Then, if details are requested, fetch them for each listing
+        if fetch_details:
+            print(f"Fetching detailed information for {len(listings)} listings...")
+            for i, listing in enumerate(listings):
+                if listing.url:
+                    print(f"Processing listing {i+1}/{len(listings)}: {listing.title}")
+                    try:
+                        details = scrape_listing_details(page, listing.url)
+                        # Update the listing with detailed information
+                        listing.guests = int(details['guests']) if details.get('guests') else None
+                        listing.bedrooms = int(details['bedrooms']) if details.get('bedrooms') else None  
+                        listing.beds = int(details['beds']) if details.get('beds') else None
+                        listing.bathrooms = int(details['bathrooms']) if details.get('bathrooms') else None
+                        listing.location = details.get('location') if details.get('location') else None
+                        
+                        # Save progress after each listing
+                        output_data["listings"] = [asdict(lst) for lst in listings]
+                        output_data["last_updated"] = datetime.datetime.now().isoformat()
+                        with open(output, "w", encoding="utf-8") as f:
+                            json.dump(output_data, f, ensure_ascii=False, indent=2)
+                        print(f"  -> Updated and saved (guests: {listing.guests}, bedrooms: {listing.bedrooms}, beds: {listing.beds}, bathrooms: {listing.bathrooms})")
+                        
+                    except Exception as e:
+                        print(f"Error processing listing {listing.title}: {e}")
+                        continue
         # Close the context explicitly.  The browser will be closed when
         # exiting the Camoufox context manager.
         context.close()
-
-    # Prepare output JSON
-    output_data = {
-        "scraped_at": datetime.datetime.now().isoformat(),
-        "search_url": canonical_url,
-        "count": len(listings),
-        "listings": [asdict(lst) for lst in listings],
-    }
-    with open(output, "w", encoding="utf-8") as f:
-        json.dump(output_data, f, ensure_ascii=False, indent=2)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -339,6 +520,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         default="results.json",
         help="Output JSON file path (default: results.json)",
     )
+    parser.add_argument(
+        "--details",
+        action="store_true",
+        help="Fetch detailed information for each listing (guests, bedrooms, beds, bathrooms, location). This makes scraping significantly slower.",
+    )
     args = parser.parse_args(argv)
     try:
         run_scraper(
@@ -348,6 +534,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             args.max_pages,
             geoip=args.geoip,
             proxy=args.proxy,
+            fetch_details=args.details,
         )
     except Exception as exc:
         # If anything goes wrong, write an empty results file and propagate the error.
