@@ -66,6 +66,7 @@ class Listing:
     beds: Optional[int] = None
     bathrooms: Optional[float] = None
     location: Optional[str] = None
+    images: Optional[List[str]] = None
 
 
 def parse_listing_element(text: str) -> Dict[str, Optional[str]]:
@@ -269,6 +270,31 @@ def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing
             rating = float(info["rating"]) if info.get("rating") else None
             reviews = int(info["reviewsCount"]) if info.get("reviewsCount") else None
 
+            # Extract images from the listing card - simple approach
+            images = []
+            
+            # Extract from picture/source elements with srcset
+            source_elements = card.query_selector_all('picture source[srcset]')
+            for source in source_elements:
+                srcset = source.get_attribute('srcset')
+                if srcset and 'muscache.com/im/pictures/' in srcset:
+                    # Extract the URL from srcset (format: "url 1x")
+                    image_url = srcset.split(' ')[0]
+                    images.append(image_url)
+            
+            # Also extract from img src as fallback
+            img_elements = card.query_selector_all('img')
+            for img in img_elements:
+                src = img.get_attribute('src')
+                if src and 'muscache.com/im/pictures/' in src:
+                    images.append(src)
+
+            # Remove duplicates while preserving order
+            unique_images = []
+            for img in images:
+                if img not in unique_images:
+                    unique_images.append(img)
+
             # Initialize detail fields
             guests = None
             bedrooms = None
@@ -300,6 +326,7 @@ def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing
                     beds=beds,
                     bathrooms=bathrooms,
                     location=location,
+                    images=unique_images,
                 )
             )
         except Exception:
@@ -537,9 +564,22 @@ def main(argv: Optional[List[str]] = None) -> int:
             fetch_details=args.details,
         )
     except Exception as exc:
-        # If anything goes wrong, write an empty results file and propagate the error.
-        with open(args.output, "w", encoding="utf-8") as f:
-            json.dump({"scraped_at": datetime.datetime.now().isoformat(), "search_url": args.url, "count": 0, "listings": [], "error": str(exc)}, f, ensure_ascii=False, indent=2)
+        # If anything goes wrong, try to preserve any partial results that may exist
+        try:
+            # Try to read existing results file to preserve any data already collected
+            with open(args.output, "r", encoding="utf-8") as f:
+                existing_data = json.load(f)
+                # Add error information to existing data
+                existing_data["error"] = str(exc)
+                existing_data["interrupted_at"] = datetime.datetime.now().isoformat()
+                # Write back the preserved data with error info
+                with open(args.output, "w", encoding="utf-8") as f_out:
+                    json.dump(existing_data, f_out, ensure_ascii=False, indent=2)
+                print(f"Script interrupted. Preserved {existing_data.get('count', 0)} listings in {args.output}")
+        except:
+            # If reading existing file fails, write minimal error file
+            with open(args.output, "w", encoding="utf-8") as f:
+                json.dump({"scraped_at": datetime.datetime.now().isoformat(), "search_url": args.url, "count": 0, "listings": [], "error": str(exc)}, f, ensure_ascii=False, indent=2)
         raise
     return 0
 
