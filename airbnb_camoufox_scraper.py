@@ -67,6 +67,7 @@ class Listing:
     bathrooms: Optional[float] = None
     location: Optional[str] = None
     images: Optional[List[str]] = None
+    guestFavorite: Optional[bool] = None
 
 
 def parse_listing_element(text: str) -> Dict[str, Optional[str]]:
@@ -95,10 +96,17 @@ def parse_listing_element(text: str) -> Dict[str, Optional[str]]:
         # Remove euro symbol for amount and leave it in currency
         amount = amount.replace("€", "")
         result["price"] = amount
-    # Extract rating (may use comma for decimal separator)
+    # Extract rating and review count (format: "4,97 (34)" or "★ 4,97 (34)")
+    # Try with star first
     m_rating = re.search(r"★\s*(\d+[\.,]\d+)", text)
     if m_rating:
         result["rating"] = m_rating.group(1).replace(",", ".")
+    else:
+        # Try without star (format: "4,97 (34)")
+        m_rating = re.search(r"(\d+[\.,]\d+)\s*\(\d+\)", text)
+        if m_rating:
+            result["rating"] = m_rating.group(1).replace(",", ".")
+    
     # Extract review count
     m_reviews = re.search(r"\((\d+)\)", text)
     if m_reviews:
@@ -221,6 +229,51 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
                     # Usually the location is in the second-to-last breadcrumb item
                     details['location'] = breadcrumb_elements[-2].inner_text()
 
+        # Extract images from the detail page, focusing on HERO_DEFAULT section
+        images = []
+        
+        # First try to get images from the HERO_DEFAULT section (main gallery)
+        hero_section = page.query_selector('[data-section-id="HERO_DEFAULT"]')
+        if hero_section:
+            # Extract from picture/source elements with srcset in hero section
+            source_elements = hero_section.query_selector_all('picture source[srcset]')
+            for source in source_elements:
+                srcset = source.get_attribute('srcset')
+                if srcset and 'muscache.com/im/pictures/' in srcset:
+                    # Extract the URL from srcset (format: "url 1x")
+                    image_url = srcset.split(' ')[0]
+                    images.append(image_url)
+            
+            # Also extract from img src in hero section
+            img_elements = hero_section.query_selector_all('img')
+            for img in img_elements:
+                src = img.get_attribute('src')
+                if src and 'muscache.com/im/pictures/' in src:
+                    images.append(src)
+        
+        # If no images found in hero section, fallback to entire page
+        if not images:
+            source_elements = page.query_selector_all('picture source[srcset]')
+            for source in source_elements:
+                srcset = source.get_attribute('srcset')
+                if srcset and 'muscache.com/im/pictures/' in srcset:
+                    image_url = srcset.split(' ')[0]
+                    images.append(image_url)
+            
+            img_elements = page.query_selector_all('img')
+            for img in img_elements:
+                src = img.get_attribute('src')
+                if src and 'muscache.com/im/pictures/' in src:
+                    images.append(src)
+        
+        # Remove duplicates while preserving order
+        unique_images = []
+        for img in images:
+            if img not in unique_images:
+                unique_images.append(img)
+        
+        details['images'] = unique_images
+
     except Exception as e:
         # If any error occurs, return empty details to avoid crashing
         print(f"Error scraping details for {listing_url}: {e}")
@@ -295,6 +348,20 @@ def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing
                 if img not in unique_images:
                     unique_images.append(img)
 
+            # Check for guest favorite badge
+            guest_favorite = False
+            # Look for "Coup de cœur voyageurs" text in the card
+            if "Coup de cœur voyageurs" in text or "Coup de coeur voyageurs" in text:
+                guest_favorite = True
+            else:
+                # Also check for specific badge elements
+                badge_elements = card.query_selector_all('span:has-text("Coup de cœur"), span:has-text("Coup de coeur"), [style*="formatted-badge"]')
+                for badge in badge_elements:
+                    badge_text = badge.inner_text().lower()
+                    if "coup de" in badge_text and "voyageurs" in badge_text:
+                        guest_favorite = True
+                        break
+
             # Initialize detail fields
             guests = None
             bedrooms = None
@@ -327,6 +394,7 @@ def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing
                     bathrooms=bathrooms,
                     location=location,
                     images=unique_images,
+                    guestFavorite=guest_favorite,
                 )
             )
         except Exception:
@@ -500,6 +568,9 @@ def run_scraper(
                         listing.beds = int(details['beds']) if details.get('beds') else None
                         listing.bathrooms = int(details['bathrooms']) if details.get('bathrooms') else None
                         listing.location = details.get('location') if details.get('location') else None
+                        # Update images with those from detail page if available
+                        if details.get('images'):
+                            listing.images = details['images']
                         
                         # Save progress after each listing
                         output_data["listings"] = [asdict(lst) for lst in listings]
