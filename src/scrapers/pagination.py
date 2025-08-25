@@ -6,7 +6,7 @@ from ..models.listing import Listing
 from .page_scraper import scrape_listings_from_page
 
 
-def scrape_all_pages(page, max_pages: int = 100, fetch_details: bool = False) -> List[Listing]:
+def scrape_all_pages(page, max_pages: int = 100, fetch_details: bool = False, restart_browser_callback=None) -> List[Listing]:
     """Iterate through all search result pages, accumulating listings.
 
     Airbnb's pagination displays numbered pages (1, 2, 3, …) at the bottom of
@@ -22,6 +22,8 @@ def scrape_all_pages(page, max_pages: int = 100, fetch_details: bool = False) ->
         An optional cap on the number of pages to scrape.
     fetch_details : bool
         Whether to fetch detailed information for each listing.
+    restart_browser_callback : callable, optional
+        Function to call to restart the browser session if needed.
 
     Returns
     -------
@@ -32,7 +34,7 @@ def scrape_all_pages(page, max_pages: int = 100, fetch_details: bool = False) ->
     current_page = 1
     
     while True:
-        all_listings.extend(scrape_listings_from_page(page, fetch_details))
+        all_listings.extend(scrape_listings_from_page(page, fetch_details, max_retries=2, restart_browser_callback=restart_browser_callback))
         
         if current_page >= max_pages:
             break

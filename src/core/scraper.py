@@ -65,8 +65,25 @@ def run_scraper(
     # arguments here.  A new browser instance is returned.
     with Camoufox(headless=headless, geoip=geoip, proxy=parsed_proxy) as browser:
         # Create a context with French locale to ensure dates/currency in FR
-        context = browser.new_context(locale="fr-FR", user_agent=None)
+        context = browser.new_context(locale="fr-FR")
         page = context.new_page()
+        
+        def restart_browser_session(url: str):
+            """Restart browser session by creating new context and page."""
+            nonlocal context, page
+            try:
+                # Close current context
+                context.close()
+                # Create new context and page
+                context = browser.new_context(locale="fr-FR")
+                page = context.new_page()
+                # Navigate to the URL
+                page.goto(url, wait_until='networkidle')
+                page.wait_for_timeout(2000)
+                return page
+            except Exception as e:
+                print(f"Failed to restart browser session: {e}")
+                return None
         # Navigate to the canonical URL and wait for network quiescence
         page.goto(canonical_url)
         page.wait_for_load_state('networkidle')
@@ -91,7 +108,7 @@ def run_scraper(
             print("Starting scraping...")
         
         # First, collect all basic listings without details
-        listings = scrape_all_pages(page, max_pages=max_pages, fetch_details=False)
+        listings = scrape_all_pages(page, max_pages=max_pages, fetch_details=False, restart_browser_callback=restart_browser_session)
         
         # Save initial results (without details)
         data_manager.save_initial_results(canonical_url, listings)
