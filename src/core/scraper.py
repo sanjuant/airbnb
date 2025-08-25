@@ -28,6 +28,7 @@ def run_scraper(
         geoip: bool = False,
         proxy: Optional[str] = None,
         fetch_details: bool = False,
+        data_manager: Optional[DataManager] = None,
 ) -> None:
     """Entry point for scraping.  Launches Camoufox, normalises the URL,
     scrapes all pages and writes out a JSON file.
@@ -48,12 +49,15 @@ def run_scraper(
         Proxy server URL.
     fetch_details : bool
         Whether to fetch detailed information for each listing.
+    data_manager : DataManager, optional
+        Custom data manager instance. If None, creates a default DataManager.
     """
     canonical_url = url
     parsed_proxy = parse_proxy(proxy) if proxy else None
     
-    # Initialize data manager
-    data_manager = DataManager(output)
+    # Initialize data manager if not provided
+    if data_manager is None:
+        data_manager = DataManager(output)
 
     # Use Camoufox as a context manager.  This automatically manages
     # Playwright under the hood.  We specify headless, geoip and proxy

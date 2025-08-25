@@ -27,7 +27,7 @@ def parse_listing_element(text: str) -> Dict[str, Optional[str]]:
     # Extract price before the word "pour" (e.g. "1531 € pour 7 nuits")
     m_price = re.search(r"(\d[\d\s\xa0]*€)\s+pour", text)
     if m_price:
-        amount = m_price.group(1).replace("\xa0", "").replace(" ", "").replace(" ", "")
+        amount = m_price.group(1).replace("\xa0", "").replace(" ", "").replace(" ", "")
         # Remove euro symbol for amount and leave it in currency
         amount = amount.replace("€", "")
         result["price"] = amount

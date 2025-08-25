@@ -34,6 +34,7 @@ from typing import List, Optional
 
 from src.core.scraper import run_scraper
 from src.utils.data_manager import DataManager
+from src.utils.sqlite_data_manager import SQLiteDataManager
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -73,7 +74,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Fetch detailed information for each listing (guests, bedrooms, beds, bathrooms, location). This makes scraping significantly slower.",
     )
+    parser.add_argument(
+        "--database",
+        action="store_true",
+        help="Save results to SQLite database instead of JSON file. Creates 'airbnb_data.db' in current directory.",
+    )
+    parser.add_argument(
+        "--db-path",
+        type=str,
+        default="airbnb_data.db",
+        help="Path to SQLite database file when --database is used (default: airbnb_data.db)",
+    )
     args = parser.parse_args(argv)
+    
+    # Choose data manager based on options
+    if args.database:
+        data_manager = SQLiteDataManager(args.db_path)
+        print(f"Using SQLite database: {args.db_path}")
+    else:
+        data_manager = DataManager(args.output)
+        print(f"Using JSON output: {args.output}")
     
     try:
         run_scraper(
@@ -84,10 +104,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             geoip=args.geoip,
             proxy=args.proxy,
             fetch_details=args.details,
+            data_manager=data_manager,
         )
     except Exception as exc:
-        # Use DataManager to handle error data saving
-        data_manager = DataManager(args.output)
+        # Use the chosen data manager to handle error data saving
         data_manager.save_error_data(args.url, exc)
         raise
     return 0
