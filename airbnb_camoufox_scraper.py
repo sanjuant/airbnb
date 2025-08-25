@@ -66,6 +66,7 @@ class Listing:
     beds: Optional[int] = None
     bathrooms: Optional[float] = None
     location: Optional[str] = None
+    mapLink: Optional[str] = None
     images: Optional[List[str]] = None
     guestFavorite: Optional[bool] = None
 
@@ -274,6 +275,41 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
         
         details['images'] = unique_images
 
+        # --- LOCATION_DEFAULT / Google Maps link ---
+        try:
+            loc_section = page.query_selector('[data-section-id="LOCATION_DEFAULT"]')
+            if loc_section:
+                loc_section.scroll_into_view_if_needed()
+                try:
+                    # On attend qu'un <a> vers Google Maps apparaisse
+                    a = page.wait_for_selector(
+                        '[data-section-id="LOCATION_DEFAULT"] a[href*="google.com/maps"]',
+                        timeout=5000  # max 5s
+                    )
+                except Exception:
+                    a = None
+
+                lat = lng = None
+                if a:
+                    href = a.get_attribute('href') or ""
+                    # Ex: .../@44.45739,4.41401,14z...
+                    m = re.search(r'@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)', href)
+                    # Ex: ...?destination=44.45739,4.41401... ou ...?query=44.45739,4.41401...
+                    if not m:
+                        m = re.search(r'(?:destination|query)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)', href)
+                    if m:
+                        lat, lng = m.group(1), m.group(2)
+                    else:
+                        # Dernier recours : 1ères deux valeurs numériques du lien
+                        nums = re.findall(r'-?\d+(?:\.\d+)?', href)
+                        if len(nums) >= 2:
+                            lat, lng = nums[0], nums[1]
+
+                if lat and lng:
+                    details['mapLink'] = f"https://www.google.com/maps/place/{lat},{lng}/@{lat},{lng},14z"
+        except:
+            pass
+
     except Exception as e:
         # If any error occurs, return empty details to avoid crashing
         print(f"Error scraping details for {listing_url}: {e}")
@@ -368,6 +404,7 @@ def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing
             beds = None
             bathrooms = None
             location = None
+            mapLink = None
 
             # Fetch detailed information if requested
             if fetch_details and url:
@@ -379,6 +416,7 @@ def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing
                     beds = int(details['beds']) if details.get('beds') else None
                     bathrooms = float(details['bathrooms']) if details.get('bathrooms') else None
                     location = details.get('location')
+                    mapLink = details.get('mapLink')
 
             listings.append(
                 Listing(
@@ -393,6 +431,7 @@ def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing
                     beds=beds,
                     bathrooms=bathrooms,
                     location=location,
+                    mapLink=mapLink,
                     images=unique_images,
                     guestFavorite=guest_favorite,
                 )
@@ -566,8 +605,9 @@ def run_scraper(
                         listing.guests = int(details['guests']) if details.get('guests') else None
                         listing.bedrooms = int(details['bedrooms']) if details.get('bedrooms') else None  
                         listing.beds = int(details['beds']) if details.get('beds') else None
-                        listing.bathrooms = int(details['bathrooms']) if details.get('bathrooms') else None
+                        listing.bathrooms = float(details['bathrooms']) if details.get('bathrooms') else None
                         listing.location = details.get('location') if details.get('location') else None
+                        listing.mapLink = details.get('mapLink') if details.get('mapLink') else None
                         # Update images with those from detail page if available
                         if details.get('images'):
                             listing.images = details['images']
