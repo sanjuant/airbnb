@@ -287,9 +287,9 @@ def update_existing_listings_details(
                     listing.amenities = details['amenities']
                 
                 # Save the updated listing to database
-                data_manager.update_and_save_progress([listing])
+                data_manager.update_single_listing(listing)
                 
-                print(f"  -> Updated: guests={listing.guests}, bedrooms={listing.bedrooms}, beds={listing.beds}, bathrooms={listing.bathrooms}")
+                print(f"  -> Updated: guests={listing.guests}, bedrooms={listing.bedrooms}, beds={listing.beds}, bathrooms={listing.bathrooms}, location={listing.location.city}, price={listing.price['amount']}")
                 
             except Exception as e:
                 print(f"  -> Error updating listing {db_listing.id}: {e}")

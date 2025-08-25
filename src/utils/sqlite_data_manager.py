@@ -553,5 +553,97 @@ class SQLiteDataManager(DataManager):
             else:
                 raise ValueError(f"Unknown filter type: {filter_type}")
             
+            # Detach objects from session to avoid lazy loading issues
+            for listing in listings:
+                session.expunge(listing)
+            
             print(f"Found {len(listings)} listings matching filter '{filter_type}' with value '{filter_value}'")
             return listings
+    
+    def update_single_listing(self, listing: Listing) -> None:
+        """Update a single existing listing in the database without requiring a session.
+        
+        Parameters
+        ----------
+        listing : Listing
+            The listing object with updated data.
+        """
+        with session_scope() as session:
+            # Find the existing listing
+            existing = session.query(DBListing).filter(
+                DBListing.id == listing.id
+            ).first()
+            
+            if existing:
+                # Update the existing listing using the same logic as update_and_save_progress
+                if listing.title:
+                    existing.title = listing.title
+                if listing.url:
+                    existing.url = listing.url
+                if listing.rating is not None:
+                    existing.rating = listing.rating
+                if listing.reviewsCount is not None:
+                    existing.reviews_count = listing.reviewsCount
+                if listing.guests is not None:
+                    existing.guests = listing.guests
+                if listing.bedrooms is not None:
+                    existing.bedrooms = listing.bedrooms
+                if listing.beds is not None:
+                    existing.beds = listing.beds
+                if listing.bathrooms is not None:
+                    existing.bathrooms = listing.bathrooms
+                if listing.guestFavorite is not None:
+                    existing.guest_favorite = listing.guestFavorite
+                if listing.superhost is not None:
+                    existing.superhost = listing.superhost
+                
+                # Update price if provided
+                if listing.price and listing.price.get("amount"):
+                    try:
+                        amount_str = listing.price["amount"].replace(" ", "").replace(",", ".")
+                        existing.price_amount = float(amount_str)
+                        existing.price_currency = listing.price.get("currency", "EUR")
+                        existing.price_per = listing.price.get("per", "total")
+                    except ValueError:
+                        pass
+                
+                # Update location if provided
+                if listing.location:
+                    existing_location = session.query(DBLocation).filter(
+                        DBLocation.listing_id == listing.id
+                    ).first()
+                    
+                    if existing_location:
+                        if listing.location.city:
+                            existing_location.city = listing.location.city
+                        if listing.location.department:
+                            existing_location.department = listing.location.department
+                        if listing.location.region:
+                            existing_location.region = listing.location.region
+                        if listing.location.country:
+                            existing_location.country = listing.location.country
+                        if listing.location.full_address:
+                            existing_location.full_address = listing.location.full_address
+                        if listing.location.latitude:
+                            existing_location.latitude = listing.location.latitude
+                        if listing.location.longitude:
+                            existing_location.longitude = listing.location.longitude
+                    else:
+                        # Create new location
+                        self._save_listing_location(session, listing, existing)
+                
+                # Update images (replace all)
+                if listing.images:
+                    # Delete existing images
+                    session.query(Image).filter(Image.listing_id == listing.id).delete()
+                    session.flush()
+                    # Add new images
+                    self._save_listing_images(session, listing, existing)
+                
+                # Update amenities (replace all)
+                if listing.amenities:
+                    # Clear existing amenities
+                    existing.amenities.clear()
+                    session.flush()
+                    # Add new amenities
+                    self._save_listing_amenities(session, listing, existing)
