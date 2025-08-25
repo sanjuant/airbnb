@@ -9,6 +9,7 @@ from ..database import (
     ScrapingSession, Listing as DBListing, Location as DBLocation, 
     Image, Amenity, DatabaseManager
 )
+from sqlalchemy import or_
 from ..models.listing import Listing, Location
 from .data_manager import DataManager
 
@@ -467,3 +468,90 @@ class SQLiteDataManager(DataManager):
     def load_existing_data(self) -> Optional[Dict]:
         """Not used in SQLite implementation."""
         return None
+    
+    def get_listings_for_update(self, filter_type: str, filter_value: str = None) -> List[DBListing]:
+        """Get listings from database that match the specified filter criteria.
+        
+        Parameters
+        ----------
+        filter_type : str
+            Type of filter to apply ('all', 'missing-location', 'missing-details', 
+            'city', 'department', 'region', 'country', 'ids')
+        filter_value : str, optional
+            Value for the filter (required for city, department, region, country, ids)
+            
+        Returns
+        -------
+        List[DBListing]
+            List of database listing objects matching the criteria
+        """
+        with session_scope() as session:
+            query = session.query(DBListing)
+            
+            if filter_type == "all":
+                # Get all listings
+                listings = query.all()
+            
+            elif filter_type == "missing-location":
+                # Get listings without location information
+                listings = query.outerjoin(DBLocation).filter(
+                    DBLocation.listing_id.is_(None)
+                ).all()
+            
+            elif filter_type == "missing-details":
+                # Get listings without detail information (guests, bedrooms, beds, bathrooms)
+                listings = query.filter(
+                    or_(
+                        DBListing.guests.is_(None),
+                        DBListing.bedrooms.is_(None),
+                        DBListing.beds.is_(None),
+                        DBListing.bathrooms.is_(None)
+                    )
+                ).all()
+            
+            elif filter_type == "city":
+                if not filter_value:
+                    raise ValueError("city filter requires a value")
+                # Get listings from specific city
+                listings = query.join(DBLocation).filter(
+                    DBLocation.city == filter_value
+                ).all()
+            
+            elif filter_type == "department":
+                if not filter_value:
+                    raise ValueError("department filter requires a value")
+                # Get listings from specific department
+                listings = query.join(DBLocation).filter(
+                    DBLocation.department == filter_value
+                ).all()
+            
+            elif filter_type == "region":
+                if not filter_value:
+                    raise ValueError("region filter requires a value")
+                # Get listings from specific region
+                listings = query.join(DBLocation).filter(
+                    DBLocation.region == filter_value
+                ).all()
+            
+            elif filter_type == "country":
+                if not filter_value:
+                    raise ValueError("country filter requires a value")
+                # Get listings from specific country
+                listings = query.join(DBLocation).filter(
+                    DBLocation.country == filter_value
+                ).all()
+            
+            elif filter_type == "ids":
+                if not filter_value:
+                    raise ValueError("ids filter requires a value")
+                # Get listings with specific IDs
+                id_list = [id.strip() for id in filter_value.split(',')]
+                listings = query.filter(
+                    DBListing.id.in_(id_list)
+                ).all()
+            
+            else:
+                raise ValueError(f"Unknown filter type: {filter_type}")
+            
+            print(f"Found {len(listings)} listings matching filter '{filter_type}' with value '{filter_value}'")
+            return listings

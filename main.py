@@ -32,7 +32,7 @@ import argparse
 import sys
 from typing import List, Optional
 
-from src.core.scraper import run_scraper
+from src.core.scraper import run_scraper, update_existing_listings_details
 from src.utils.data_manager import DataManager
 from src.utils.sqlite_data_manager import SQLiteDataManager
 
@@ -40,7 +40,7 @@ from src.utils.sqlite_data_manager import SQLiteDataManager
 def main(argv: Optional[List[str]] = None) -> int:
     """Main entry point for the Airbnb scraper."""
     parser = argparse.ArgumentParser(description="Scrape Airbnb listings using Camoufox and Playwright.")
-    parser.add_argument("--url", required=True, help="Full Airbnb search URL to scrape")
+    parser.add_argument("--url", help="Full Airbnb search URL to scrape (required for normal scraping mode)")
     parser.add_argument(
         "--headless",
         action="store_true",
@@ -85,7 +85,103 @@ def main(argv: Optional[List[str]] = None) -> int:
         default="airbnb_data.db",
         help="Path to SQLite database file when --database is used (default: airbnb_data.db)",
     )
+    
+    # Update details only mode - for updating existing listings without scraping search pages
+    parser.add_argument(
+        "--update-details-only",
+        action="store_true",
+        help="Update details of existing listings in database without scraping search pages. Must be used with exactly one filter option below.",
+    )
+    
+    # Filter options for --update-details-only mode
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Update all existing listings (use with --update-details-only)",
+    )
+    parser.add_argument(
+        "--missing-location",
+        action="store_true",
+        help="Update only listings without location information (use with --update-details-only)",
+    )
+    parser.add_argument(
+        "--missing-details",
+        action="store_true",
+        help="Update only listings without detail information like guests, bedrooms, beds, bathrooms (use with --update-details-only)",
+    )
+    parser.add_argument(
+        "--city",
+        type=str,
+        help="Update only listings from a specific city (use with --update-details-only)",
+    )
+    parser.add_argument(
+        "--department",
+        type=str,
+        help="Update only listings from a specific department (use with --update-details-only)",
+    )
+    parser.add_argument(
+        "--region",
+        type=str,
+        help="Update only listings from a specific region (use with --update-details-only)",
+    )
+    parser.add_argument(
+        "--country",
+        type=str,
+        help="Update only listings from a specific country (use with --update-details-only)",
+    )
+    parser.add_argument(
+        "--ids",
+        type=str,
+        help="Update only listings with specific IDs (comma-separated, use with --update-details-only)",
+    )
+    
     args = parser.parse_args(argv)
+    
+    # Validation for --update-details-only mode
+    if args.update_details_only:
+        # URL is not required for update-details-only mode
+        pass
+    else:
+        # URL is required for normal scraping mode
+        if not args.url:
+            parser.error("--url is required for normal scraping mode")
+    
+    if args.update_details_only:
+        # Check that database mode is enabled
+        if not args.database:
+            parser.error("--update-details-only requires --database to be used")
+        
+        # Check that exactly one filter is specified
+        filter_options = [
+            args.all, 
+            args.missing_location, 
+            args.missing_details, 
+            args.city, 
+            args.department, 
+            args.region, 
+            args.country, 
+            args.ids
+        ]
+        active_filters = [f for f in filter_options if f]
+        
+        if len(active_filters) == 0:
+            parser.error("--update-details-only requires exactly one filter option (--all, --missing-location, --missing-details, --city, --department, --region, --country, or --ids)")
+        elif len(active_filters) > 1:
+            parser.error("--update-details-only can only be used with one filter option at a time")
+    else:
+        # Check that filter options are not used without --update-details-only
+        filter_options = [
+            args.all, 
+            args.missing_location, 
+            args.missing_details, 
+            args.city, 
+            args.department, 
+            args.region, 
+            args.country, 
+            args.ids
+        ]
+        if any(filter_options):
+            parser.error("Filter options (--all, --missing-location, etc.) can only be used with --update-details-only")
     
     # Choose data manager based on options
     if args.database:
@@ -96,19 +192,58 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"Using JSON output: {args.output}")
     
     try:
-        run_scraper(
-            args.url,
-            args.output,
-            args.headless,
-            args.max_pages,
-            geoip=args.geoip,
-            proxy=args.proxy,
-            fetch_details=args.details,
-            data_manager=data_manager,
-        )
+        if args.update_details_only:
+            # Determine filter type and value
+            filter_type = None
+            filter_value = None
+            
+            if args.all:
+                filter_type = "all"
+            elif args.missing_location:
+                filter_type = "missing-location"
+            elif args.missing_details:
+                filter_type = "missing-details"
+            elif args.city:
+                filter_type = "city"
+                filter_value = args.city
+            elif args.department:
+                filter_type = "department"
+                filter_value = args.department
+            elif args.region:
+                filter_type = "region"
+                filter_value = args.region
+            elif args.country:
+                filter_type = "country"
+                filter_value = args.country
+            elif args.ids:
+                filter_type = "ids"
+                filter_value = args.ids
+            
+            # Update existing listings details
+            update_existing_listings_details(
+                filter_type=filter_type,
+                filter_value=filter_value,
+                headless=args.headless,
+                geoip=args.geoip,
+                proxy=args.proxy,
+                data_manager=data_manager,
+            )
+        else:
+            # Normal scraping mode
+            run_scraper(
+                args.url,
+                args.output,
+                args.headless,
+                args.max_pages,
+                geoip=args.geoip,
+                proxy=args.proxy,
+                fetch_details=args.details,
+                data_manager=data_manager,
+            )
     except Exception as exc:
         # Use the chosen data manager to handle error data saving
-        data_manager.save_error_data(args.url, exc)
+        if not args.update_details_only:
+            data_manager.save_error_data(args.url, exc)
         raise
     return 0
 
