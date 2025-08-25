@@ -32,8 +32,8 @@ import datetime
 import json
 import re
 import sys
-import time
 import urllib.parse as urlparse
+import urllib.request
 from dataclasses import dataclass, asdict
 from typing import Dict, List, Optional
 
@@ -52,6 +52,19 @@ except ImportError as exc:
 
 
 @dataclass
+class Location:
+    """Represents location information for an Airbnb listing."""
+    
+    city: Optional[str] = None
+    department: Optional[str] = None
+    region: Optional[str] = None
+    country: Optional[str] = None
+    full_address: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+
+
+@dataclass
 class Listing:
     """Represents a single Airbnb listing scraped from the search page."""
 
@@ -65,10 +78,11 @@ class Listing:
     bedrooms: Optional[int] = None
     beds: Optional[int] = None
     bathrooms: Optional[float] = None
-    location: Optional[str] = None
-    mapLink: Optional[str] = None
+    location: Optional[Location] = None
     images: Optional[List[str]] = None
     guestFavorite: Optional[bool] = None
+    superhost: Optional[bool] = None
+    amenities: Optional[List[str]] = None
 
 
 def parse_listing_element(text: str) -> Dict[str, Optional[str]]:
@@ -115,6 +129,130 @@ def parse_listing_element(text: str) -> Dict[str, Optional[str]]:
     return result
 
 
+def enrich_location_with_french_api(city: str = None, lat: float = None, lng: float = None) -> Dict[str, Optional[str]]:
+    """Enrich location data using French government API (Base Adresse Nationale).
+    
+    Parameters
+    ----------
+    city : str, optional
+        City name to search for
+    lat : float, optional
+        Latitude for reverse geocoding
+    lng : float, optional
+        Longitude for reverse geocoding
+    
+    Returns
+    -------
+    dict
+        Dictionary with enriched location data (department, region, city, etc.)
+    """
+    if not city and (not lat or not lng):
+        return {}
+    
+    try:
+        if lat and lng:
+            # Use reverse geocoding with GPS coordinates
+            api_url = f"https://api-adresse.data.gouv.fr/reverse/?lon={lng}&lat={lat}&type=municipality"
+        elif city:
+            # Use city name search
+            encoded_city = urlparse.quote(city)
+            api_url = f"https://api-adresse.data.gouv.fr/search/?q={encoded_city}&type=municipality&limit=1"
+        else:
+            return {}
+        
+        # Make request to French API
+        with urllib.request.urlopen(api_url, timeout=5) as response:
+            data = json.loads(response.read().decode('utf-8'))
+        
+        if data.get('features') and len(data['features']) > 0:
+            feature = data['features'][0]
+            properties = feature.get('properties', {})
+            
+            result = {}
+            
+            # Extract city name if not provided
+            if not city:
+                result['city'] = properties.get('city') or properties.get('name')
+            
+            # Extract context information (format: "07, Ardèche, Auvergne-Rhône-Alpes")
+            context = properties.get('context', '')
+            if context:
+                parts = [part.strip() for part in context.split(',')]
+                if len(parts) >= 3:
+                    result.update({
+                        'department': parts[1],  # e.g., "Ardèche" 
+                        'region': parts[2],      # e.g., "Auvergne-Rhône-Alpes"
+                        'postcode': properties.get('postcode')
+                    })
+                elif len(parts) >= 2:
+                    result.update({
+                        'department': parts[1],
+                        'postcode': properties.get('postcode')
+                    })
+            
+            return result
+        
+    except Exception as e:
+        identifier = city if city else f"GPS({lat},{lng})"
+        print(f"Warning: Failed to enrich location data for '{identifier}': {e}")
+    
+    return {}
+
+
+def parse_location_string(location_str: str, enrich_with_api: bool = True) -> Location:
+    """Parse a location string into a structured Location object.
+    
+    Parameters
+    ----------
+    location_str : str
+        Location string in format "City, Region, Country" or "City, Country"
+    enrich_with_api : bool
+        Whether to enrich missing data with French government API
+    
+    Returns
+    -------
+    Location
+        Structured location object
+    """
+    if not location_str:
+        return Location()
+    
+    parts = [part.strip() for part in location_str.split(',')]
+    
+    city = None
+    department = None
+    region = None
+    country = None
+    
+    if len(parts) == 3:
+        # Format: "City, Region, Country"
+        city, region, country = parts[0], parts[1], parts[2]
+    elif len(parts) == 2:
+        # Format: "City, Country" (like "Vogüé, France")
+        city, country = parts[0], parts[1]
+    elif len(parts) == 1:
+        # Format: "City"
+        city = parts[0]
+        country = "France"  # Assume France if not specified
+    
+    # Try to enrich missing data with French API if enabled
+    if enrich_with_api and city and country and country.lower() in ['france', 'fr']:
+        if not department or not region:
+            enriched_data = enrich_location_with_french_api(city)
+            if not department:
+                department = enriched_data.get('department')
+            if not region:
+                region = enriched_data.get('region')
+    
+    return Location(
+        city=city,
+        department=department,
+        region=region,
+        country=country,
+        full_address=location_str
+    )
+
+
 def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
     """Scrape detailed information from an individual listing page.
 
@@ -139,7 +277,21 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
         # Navigate to the listing detail page
         page.goto(listing_url)
         page.wait_for_load_state('networkidle')
-        time.sleep(2)  # Allow JavaScript to render content
+        # Wait for the page content to be fully loaded
+        page.wait_for_load_state('domcontentloaded')
+        page.wait_for_timeout(2000)  # Brief wait for dynamic content
+        
+        # Close translation popup if it appears
+        try:
+            translation_popup = page.query_selector('[role="dialog"][aria-label*="Traduction"]')
+            if translation_popup:
+                close_button = translation_popup.query_selector('button[aria-label="Fermer"], button[aria-label="Close"]')
+                if close_button:
+                    close_button.click()
+                    page.wait_for_timeout(1000)  # Wait for popup to close
+                    print("Closed translation popup")
+        except Exception:
+            pass
 
         # Extract number of guests, bedrooms, beds, bathrooms
         # Look for the accommodation details section
@@ -176,18 +328,21 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
         if bathrooms_match:
             details['bathrooms'] = bathrooms_match.group(1).replace(",", ".")
 
+        # Parse price from detail page (similar to main page logic)
+        price_match = re.search(r"(\d[\d\s\xa0]*€)\s+pour", page_text, re.IGNORECASE)
+        if price_match:
+            amount = price_match.group(1).replace("\xa0", "").replace(" ", "").replace(" ", "")
+            # Remove euro symbol for amount and leave it in currency
+            amount = amount.replace("€", "")
+            details["price"] = amount
+
         # Try to extract location from the "Où se situe le logement" section first
         try:
-            location_heading = page.query_selector('h2:has-text("Où se situe le logement")')
-            if location_heading:
-                # Look for the location text in the parent's next sibling
-                parent_section = location_heading.evaluate('el => el.closest("section")')
-                if parent_section:
-                    location_div = page.query_selector('section:has(h2:has-text("Où se situe le logement")) + div')
-                    if location_div:
-                        location_text = location_div.inner_text().strip()
-                        if location_text:
-                            details['location'] = location_text
+            location_div = page.query_selector('[data-section-id="LOCATION_DEFAULT"] section > div:nth-of-type(2)')
+            if location_div:
+                location_text = (location_div.inner_text() or "").strip()
+                if location_text and not ("Se connecter ou s'inscrire" in location_text):
+                    details["location"] = location_text
         except:
             pass
         
@@ -203,8 +358,10 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
             for pattern in location_patterns:
                 location_match = re.search(pattern, page_text, re.MULTILINE | re.DOTALL)
                 if location_match:
-                    details['location'] = location_match.group(1).strip()
-                    break
+                    location_text = location_match.group(1).strip()
+                    if not ("Se connecter ou s'inscrire" in location_text):
+                        details['location'] = location_text
+                        break
 
         # If still not found, try title and breadcrumb approach
         if not details.get('location'):
@@ -275,39 +432,92 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
         
         details['images'] = unique_images
 
+        # Extract amenities from AMENITIES_DEFAULT section (only visible ones)
+        amenities = []
+        try:
+            amenities_section = page.query_selector('[data-section-id="AMENITIES_DEFAULT"]')
+            if amenities_section:
+                # Extract amenity text from div elements within the section
+                # Look for div elements that contain amenity names
+                amenity_divs = amenities_section.query_selector_all('div > div > div')
+                for div in amenity_divs:
+                    amenity_text = div.inner_text().strip()
+                    # Filter out empty text, buttons, header text, and unavailable amenities
+                    if (amenity_text and 
+                        not amenity_text.startswith('Ce que propose') and
+                        not amenity_text.startswith('What this place offers') and
+                        not amenity_text.startswith('Afficher') and
+                        not amenity_text.startswith('Show') and
+                        not amenity_text.startswith('Indisponible') and
+                        len(amenity_text) > 1 and
+                        amenity_text not in [' ', '\n', '\t']):
+                        amenities.append(amenity_text)
+        except Exception:
+            pass
+        
+        # Remove duplicates while preserving order
+        unique_amenities = []
+        for amenity in amenities:
+            if amenity not in unique_amenities:
+                unique_amenities.append(amenity)
+        
+        details['amenities'] = unique_amenities
+
         # --- LOCATION_DEFAULT / Google Maps link ---
         try:
             loc_section = page.query_selector('[data-section-id="LOCATION_DEFAULT"]')
             if loc_section:
                 loc_section.scroll_into_view_if_needed()
+                # Wait longer for the maps section to load
+                page.wait_for_timeout(1000)
+
+                # Try multiple approaches to find GPS coordinates
+                lat = lng = None
+                
+                # Approach 1: Look for Google Maps link
                 try:
-                    # On attend qu'un <a> vers Google Maps apparaisse
                     a = page.wait_for_selector(
                         '[data-section-id="LOCATION_DEFAULT"] a[href*="google.com/maps"]',
-                        timeout=5000  # max 5s
+                        timeout=8000  # Increase timeout
                     )
+                    page.wait_for_timeout(2000)
+                    if a:
+                        href = a.get_attribute('href') or ""
+                        # Ex: .../@44.45739,4.41401,14z...
+                        m = re.search(r'@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)', href)
+                        # Ex: ...?destination=44.45739,4.41401... ou ...?query=44.45739,4.41401...
+                        if not m:
+                            m = re.search(r'(?:destination|query)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)', href)
+                        if m:
+                            lat, lng = m.group(1), m.group(2)
+                        else:
+                            # Last resort: first two numeric values in the link
+                            nums = re.findall(r'-?\d+(?:\.\d+)?', href)
+                            if len(nums) >= 2:
+                                lat, lng = nums[0], nums[1]
                 except Exception:
-                    a = None
-
-                lat = lng = None
-                if a:
-                    href = a.get_attribute('href') or ""
-                    # Ex: .../@44.45739,4.41401,14z...
-                    m = re.search(r'@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)', href)
-                    # Ex: ...?destination=44.45739,4.41401... ou ...?query=44.45739,4.41401...
-                    if not m:
-                        m = re.search(r'(?:destination|query)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)', href)
-                    if m:
-                        lat, lng = m.group(1), m.group(2)
-                    else:
-                        # Dernier recours : 1ères deux valeurs numériques du lien
-                        nums = re.findall(r'-?\d+(?:\.\d+)?', href)
-                        if len(nums) >= 2:
-                            lat, lng = nums[0], nums[1]
+                    pass
+                
+                # Approach 2: Look for any link with coordinates in the location section
+                if not lat or not lng:
+                    try:
+                        all_links = loc_section.query_selector_all('a[href]')
+                        for link in all_links:
+                            href = link.get_attribute('href') or ""
+                            if 'maps' in href.lower() or 'google' in href.lower():
+                                # Try to extract coordinates from any maps-related link
+                                nums = re.findall(r'-?\d+\.\d+', href)
+                                if len(nums) >= 2:
+                                    lat, lng = nums[0], nums[1]
+                                    break
+                    except Exception:
+                        pass
 
                 if lat and lng:
-                    details['mapLink'] = f"https://www.google.com/maps/place/{lat},{lng}/@{lat},{lng},14z"
-        except:
+                    details['latitude'] = str(lat)
+                    details['longitude'] = str(lng)
+        except Exception as e:
+            print(f"Warning: Failed to extract GPS coordinates: {e}")
             pass
 
     except Exception as e:
@@ -337,7 +547,18 @@ def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing
         All listings found on the page.
     """
     listings: List[Listing] = []
-    cards = page.query_selector_all('[itemprop="itemListElement"]')
+    all_cards = page.query_selector_all('[itemprop="itemListElement"]')
+    cards = []
+    for card in all_cards:
+        # Skip cards that are in carousel/recommendation sections
+        closest_carousel = card.evaluate('el => el.closest("[data-testid=\\"content-scroller\\"], .carousel")')
+        carousel_parent = card.evaluate('el => el.closest("div").querySelector("h2") && el.closest("div").querySelector("h2").textContent')
+
+        # Skip if it's in a recommendation carousel (contains words like "Disponibles", "Recommandations", etc.)
+        if closest_carousel or (carousel_parent and any(word in carousel_parent.lower() for word in ['disponibles', 'recommandations', 'plus', 'autres', 'suggestions'])):
+            continue
+        cards.append(card)
+
     for card in cards:
         try:
             url_meta = card.query_selector('meta[itemprop="url"]')
@@ -398,13 +619,24 @@ def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing
                         guest_favorite = True
                         break
 
+            # Check for superhost badge
+            superhost = False
+            # Look for "Superhôte" text in the card
+            if "Superhôte" in text or "Superhost" in text:
+                superhost = True
+            else:
+                # Also check for specific badge elements or SVG icons
+                superhost_elements = card.query_selector_all('span:has-text("Superhôte"), span:has-text("Superhost"), [aria-label*="Superhôte"], [aria-label*="Superhost"]')
+                if superhost_elements:
+                    superhost = True
+
             # Initialize detail fields
             guests = None
             bedrooms = None
             beds = None
             bathrooms = None
             location = None
-            mapLink = None
+            amenities = None
 
             # Fetch detailed information if requested
             if fetch_details and url:
@@ -415,8 +647,38 @@ def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing
                     bedrooms = int(details['bedrooms']) if details.get('bedrooms') else None
                     beds = int(details['beds']) if details.get('beds') else None
                     bathrooms = float(details['bathrooms']) if details.get('bathrooms') else None
-                    location = details.get('location')
-                    mapLink = details.get('mapLink')
+                    amenities = details.get('amenities')
+                    
+                    # Create Location object from scraped data
+                    if details.get('location') or (details.get('latitude') and details.get('longitude')):
+                        # Get GPS coordinates if available
+                        lat = details.get('latitude')
+                        lng = details.get('longitude')
+                        
+                        # Create structured location object with API enrichment
+                        if details.get('location'):
+                            location = parse_location_string(details['location'], enrich_with_api=True)
+                        else:
+                            location = Location()
+                        
+                        # Set GPS coordinates
+                        if lat and lng:
+                            location.latitude = float(lat)
+                            location.longitude = float(lng)
+                        
+                        # If we have GPS but no detailed location info, try reverse geocoding
+                        if lat and lng and (not location.city or not location.department):
+                            enriched_data = enrich_location_with_french_api(lat=lat, lng=lng)
+                            if not location.city and enriched_data.get('city'):
+                                location.city = enriched_data['city']
+                            if not location.department and enriched_data.get('department'):
+                                location.department = enriched_data['department']
+                            if not location.region and enriched_data.get('region'):
+                                location.region = enriched_data['region']
+                            if not location.country:
+                                location.country = "France"
+                    else:
+                        location = None
 
             listings.append(
                 Listing(
@@ -431,9 +693,10 @@ def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing
                     beds=beds,
                     bathrooms=bathrooms,
                     location=location,
-                    mapLink=mapLink,
                     images=unique_images,
                     guestFavorite=guest_favorite,
+                    superhost=superhost,
+                    amenities=amenities,
                 )
             )
         except Exception:
@@ -442,7 +705,7 @@ def scrape_listings_from_page(page, fetch_details: bool = False) -> List[Listing
     return listings
 
 
-def scrape_all_pages(page, max_pages: int = 10, fetch_details: bool = False) -> List[Listing]:
+def scrape_all_pages(page, max_pages: int = 100, fetch_details: bool = False) -> List[Listing]:
     """Iterate through all search result pages, accumulating listings.
 
     Airbnb's pagination displays numbered pages (1, 2, 3, …) at the bottom of
@@ -483,7 +746,7 @@ def scrape_all_pages(page, max_pages: int = 10, fetch_details: bool = False) -> 
                 page.wait_for_load_state('networkidle')
                 current_page += 1
                 # short pause to allow DOM to settle
-                time.sleep(1)
+                page.wait_for_timeout(1000)
                 continue
             except Exception:
                 break
@@ -500,7 +763,7 @@ def scrape_all_pages(page, max_pages: int = 10, fetch_details: bool = False) -> 
                 arrow.click()
                 page.wait_for_load_state('networkidle')
                 current_page += 1
-                time.sleep(1)
+                page.wait_for_timeout(1000)
                 continue
             except Exception:
                 break
@@ -578,7 +841,25 @@ def run_scraper(
         page.goto(canonical_url)
         page.wait_for_load_state('networkidle')
         # Allow some time for Airbnb's client to hydrate results
-        time.sleep(2)
+        page.wait_for_timeout(2000)
+        
+        # Extract and display total number of listings from page header
+        try:
+            header_element = page.query_selector('[data-testid="stays-page-heading"]')
+            if header_element:
+                header_text = header_element.inner_text()
+                # Extract number from text like "19 logements dans la zone de la carte"
+                match = re.search(r'(\d+)\s*logements?', header_text)
+                if match:
+                    total_count = match.group(1)
+                    print(f"Found {total_count} total listings in search area, starting scraping...")
+                else:
+                    print("Starting scraping...")
+            else:
+                print("Starting scraping...")
+        except:
+            print("Starting scraping...")
+        
         # First, collect all basic listings without details
         listings = scrape_all_pages(page, max_pages=max_pages, fetch_details=False)
         
@@ -606,11 +887,45 @@ def run_scraper(
                         listing.bedrooms = int(details['bedrooms']) if details.get('bedrooms') else None  
                         listing.beds = int(details['beds']) if details.get('beds') else None
                         listing.bathrooms = float(details['bathrooms']) if details.get('bathrooms') else None
-                        listing.location = details.get('location') if details.get('location') else None
-                        listing.mapLink = details.get('mapLink') if details.get('mapLink') else None
+                        # Update price from detail page if available
+                        if details.get('price'):
+                            listing.price = {"amount": details['price'], "currency": "EUR", "per": "total"}
+                        # Create Location object from scraped data
+                        if details.get('location') or (details.get('latitude') and details.get('longitude')):
+                            # Get GPS coordinates if available
+                            lat = details.get('latitude')
+                            lng = details.get('longitude')
+                            
+                            # Create structured location object with API enrichment
+                            if details.get('location'):
+                                listing.location = parse_location_string(details['location'], enrich_with_api=True)
+                            else:
+                                listing.location = Location()
+                            
+                            # Set GPS coordinates
+                            if lat and lng:
+                                listing.location.latitude = float(lat)
+                                listing.location.longitude = float(lng)
+                            
+                            # If we have GPS but no detailed location info, try reverse geocoding
+                            if lat and lng and (not listing.location.city or not listing.location.department):
+                                enriched_data = enrich_location_with_french_api(lat=lat, lng=lng)
+                                if not listing.location.city and enriched_data.get('city'):
+                                    listing.location.city = enriched_data['city']
+                                if not listing.location.department and enriched_data.get('department'):
+                                    listing.location.department = enriched_data['department']
+                                if not listing.location.region and enriched_data.get('region'):
+                                    listing.location.region = enriched_data['region']
+                                if not listing.location.country:
+                                    listing.location.country = "France"
+                        else:
+                            listing.location = None
                         # Update images with those from detail page if available
                         if details.get('images'):
                             listing.images = details['images']
+                        # Update amenities from detail page if available
+                        if details.get('amenities'):
+                            listing.amenities = details['amenities']
                         
                         # Save progress after each listing
                         output_data["listings"] = [asdict(lst) for lst in listings]
