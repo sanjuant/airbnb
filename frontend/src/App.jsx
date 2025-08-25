@@ -44,10 +44,23 @@ function useListings(params) {
 function useGeo(filters) {
     const [items, setItems] = useState([])
     useEffect(() => {
-        axios.get(`${API}/api/geo`, { params: { region: filters.region || undefined, price_max: filters.price_max || undefined, rating_min: filters.rating_min || undefined }})
+        // Construire les paramètres pour l'endpoint /api/geo avec tous les filtres
+        const params = { limit: 2000 }
+        
+        // Ajouter tous les filtres disponibles
+        for (const [key, value] of Object.entries(filters)) {
+            if (value === '' || value == null) continue
+            if (key === 'amenities' && Array.isArray(value) && value.length) {
+                params[key] = value.join(',')
+            } else if (value !== undefined && value !== null && value !== '') {
+                params[key] = value
+            }
+        }
+        
+        axios.get(`${API}/api/geo`, { params })
             .then(r => setItems(r.data.items || []))
             .catch(() => setItems([]))
-    }, [filters.region, filters.price_max, filters.rating_min])
+    }, [JSON.stringify(filters)]) // Surveiller tous les filtres
     return items
 }
 
@@ -63,23 +76,83 @@ function FitBounds({ points }) {
 
 function Carousel({ images = [] }) {
     const ref = useRef(null)
-    const scrollBy = (dir) => {
+    const [index, setIndex] = useState(0)
+
+    const scrollToIndex = (i) => {
         const el = ref.current
         if (!el) return
-        el.scrollBy({ left: dir * el.clientWidth, behavior: 'smooth' })
+        const clamped = Math.max(0, Math.min(i, images.length - 1))
+        el.scrollTo({ left: clamped * el.clientWidth, behavior: 'smooth' })
+        setIndex(clamped)
     }
-    if (!images.length) return <div className="aspect-video bg-gray-100"/>
+
+    useEffect(() => {
+        const el = ref.current
+        if (!el) return
+        const onScroll = () => {
+            const i = Math.round(el.scrollLeft / el.clientWidth)
+            if (i !== index) setIndex(i)
+        }
+        el.addEventListener('scroll', onScroll, { passive: true })
+        return () => el.removeEventListener('scroll', onScroll)
+    }, [index])
+
+    if (!images.length) return <div className="aspect-video bg-gray-100" />
+
     return (
-        <div className="relative">
-            <div ref={ref} className="flex overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-smooth">
+        <div className="relative group">
+            <div
+                ref={ref}
+                className="flex overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-smooth"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                    if (e.key === 'ArrowLeft') scrollToIndex(index - 1)
+                    if (e.key === 'ArrowRight') scrollToIndex(index + 1)
+                }}
+            >
                 {images.map((src, i) => (
-                    <img key={i} src={src} loading="lazy" alt="" className="snap-center shrink-0 w-full aspect-video object-cover"/>
+                    <img
+                        key={i}
+                        src={src}
+                        loading="lazy"
+                        alt=""
+                        className="snap-center shrink-0 w-full aspect-video object-cover"
+                    />
                 ))}
             </div>
+
             {images.length > 1 && (
                 <>
-                    <button onClick={() => scrollBy(-1)} className="absolute left-2 top-1/2 -translate-y-1/2 bg-white/80 hover:bg-white rounded-full px-2 py-1 shadow">‹</button>
-                    <button onClick={() => scrollBy(1)} className="absolute right-2 top-1/2 -translate-y-1/2 bg-white/80 hover:bg-white rounded-full px-2 py-1 shadow">›</button>
+                    <button
+                        type="button"
+                        aria-label="Image précédente"
+                        title="Image précédente"
+                        onClick={() => scrollToIndex(index - 1)}
+                        className="absolute left-2 top-1/2 -translate-y-1/2 w-9 h-9 grid place-items-center rounded-full bg-white/80 backdrop-blur hover:bg-white shadow opacity-0 group-hover:opacity-100 transition"
+                    >
+                        ‹
+                    </button>
+                    <button
+                        type="button"
+                        aria-label="Image suivante"
+                        title="Image suivante"
+                        onClick={() => scrollToIndex(index + 1)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 grid place-items-center rounded-full bg-white/80 backdrop-blur hover:bg-white shadow opacity-0 group-hover:opacity-100 transition"
+                    >
+                        ›
+                    </button>
+
+                    <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1 px-2 py-1 rounded-full bg-black/40">
+                        {images.map((_, i) => (
+                            <button
+                                key={i}
+                                type="button"
+                                onClick={() => scrollToIndex(i)}
+                                aria-label={`Aller à l'image ${i + 1}`}
+                                className={`h-1.5 w-1.5 rounded-full ${i === index ? 'bg-white' : 'bg-white/50'}`}
+                            />
+                        ))}
+                    </div>
                 </>
             )}
         </div>
@@ -89,7 +162,7 @@ function Carousel({ images = [] }) {
 function ListingCard({ item }) {
     const { id, title, url, price_amount, price_currency, rating, reviews_count, guests, bedrooms, beds, bathrooms, city, region, images = [], amenities = [] } = item
     return (
-        <a href={url} target="_blank" rel="noreferrer" className="flex flex-col border rounded-xl overflow-hidden hover:shadow transition bg-white">
+        <div className="flex flex-col border rounded-xl overflow-hidden hover:shadow transition bg-white" id={`listing-${id}`}>
             <Carousel images={images.length ? images : (item.image_url ? [item.image_url] : [])} />
             <div className="p-3 space-y-2">
                 <div className="font-medium line-clamp-1">{title}</div>
@@ -104,8 +177,20 @@ function ListingCard({ item }) {
                     <div className="font-semibold">{price_amount != null ? `${price_amount} ${price_currency || 'EUR'}` : '—'}</div>
                     <div className="text-sm text-gray-600">{rating != null ? `★ ${Number(rating).toFixed(2)} (${reviews_count ?? 0})` : '—'}</div>
                 </div>
+                {url && (
+                    <div className="pt-2">
+                        <a
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-sm text-blue-600 hover:underline"
+                        >
+                            Voir sur Airbnb <span aria-hidden>↗︎</span>
+                        </a>
+                    </div>
+                )}
             </div>
-        </a>
+        </div>
     )
 }
 
@@ -119,11 +204,11 @@ function ListView({ items }) {
             {items.map(item => (
                 <div key={item.id} className="p-3">
                     <div className="grid grid-cols-12 gap-3">
-                        <a className="col-span-12 sm:col-span-4 md:col-span-3 rounded-lg overflow-hidden" href={item.url} target="_blank" rel="noreferrer">
+                        <div className="col-span-12 sm:col-span-4 md:col-span-3 rounded-lg overflow-hidden">
                             <Carousel images={item.images?.length ? item.images : (item.image_url ? [item.image_url] : [])} />
-                        </a>
+                        </div>
                         <div className="col-span-12 sm:col-span-8 md:col-span-9 flex flex-col gap-2">
-                            <a href={item.url} target="_blank" rel="noreferrer" className="text-lg font-semibold hover:underline">{item.title}</a>
+                            <div className="text-lg font-semibold hover:underline">{item.title}</div>
                             <div className="text-gray-600">{[item.city, item.region].filter(Boolean).join(' · ')}</div>
                             <div className="text-sm">{item.guests ?? '—'} voyageurs · {item.bedrooms ?? '—'} ch · {item.beds ?? '—'} lits · {item.bathrooms ?? '—'} sdb</div>
                             <div className="flex flex-wrap gap-1">
@@ -133,6 +218,18 @@ function ListView({ items }) {
                                 <div className="font-semibold">{item.price_amount != null ? `${item.price_amount} ${item.price_currency || 'EUR'}` : '—'}</div>
                                 <div className="text-sm text-gray-600">{item.rating != null ? `★ ${Number(item.rating).toFixed(2)} (${item.reviews_count ?? 0})` : '—'}</div>
                             </div>
+                            {item.url && (
+                                <div className="mt-2">
+                                    <a
+                                        href={item.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1 text-sm text-blue-600 hover:underline"
+                                    >
+                                        Voir sur Airbnb <span aria-hidden>↗︎</span>
+                                    </a>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -141,7 +238,7 @@ function ListView({ items }) {
     )
 }
 
-function MapView({ points }) {
+function MapView({ points, onSelect }) {
     const items = points.filter(p => p.lat != null && p.lng != null)
     return (
         <div className="h-[calc(100vh-56px)]">
@@ -149,12 +246,23 @@ function MapView({ points }) {
                 <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap"/>
                 <FitBounds points={items} />
                 {items.map(p => (
-                    <Marker key={p.id} position={[p.lat, p.lng]} icon={markerIcon}>
+                    <Marker
+                        key={p.id}
+                        position={[p.lat, p.lng]}
+                        icon={markerIcon}
+                        eventHandlers={{ click: () => onSelect && onSelect(p.id) }}
+                    >
                         <Popup>
                             <div className="w-56">
-                                {p.image_url && <img src={p.image_url} className="w-full h-28 object-cover rounded" loading="lazy"/>}
-                                <a className="font-medium hover:underline block mt-1" href={p.url} target="_blank" rel="noreferrer">{p.title}</a>
+                                {p.image_url && <img src={p.image_url} className="w-full h-28 object-cover rounded" loading="lazy" alt="" />}
+                                <div className="font-medium mt-1">{p.title}</div>
                                 <div className="text-sm">{p.price_amount != null ? `${p.price_amount} €` : ''}</div>
+                                <a
+  className="inline-flex items-center gap-1 mt-2 text-sm text-blue-600 hover:underline"
+  href={p.url} target="_blank" rel="noreferrer"
+>
+  Voir sur Airbnb <span aria-hidden>↗︎</span>
+</a>
                             </div>
                         </Popup>
                     </Marker>
@@ -258,6 +366,60 @@ export default function App() {
     const [page, setPage] = useState(1)
     const [perPage, setPerPage] = useState(24)
 
+    const listRef = useRef(null)
+    const handleSelectOnMap = (listingId) => {
+        const container = document.querySelector('.overflow-auto.p-3.space-y-3') || 
+                         document.querySelector('[class*="overflow-auto"]') ||
+                         listRef.current
+        const el = document.getElementById(`listing-${listingId}`)
+        
+        if (container && el) {
+            // L'élément est dans la liste actuelle - scroll vers lui
+            const containerRect = container.getBoundingClientRect()
+            const elRect = el.getBoundingClientRect()
+            const currentScrollTop = container.scrollTop
+            const targetScrollTop = currentScrollTop + (elRect.top - containerRect.top) - 20
+            
+            container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' })
+            
+            // Effet visuel temporaire
+            el.classList.add('ring-2', 'ring-blue-500', 'rounded-xl')
+            setTimeout(() => el.classList.remove('ring-2', 'ring-blue-500'), 2000)
+        } else if (container && !el) {
+            // L'élément n'est pas dans la liste actuelle
+            // Trouver le point correspondant dans la liste geo pour obtenir le titre
+            const point = geo.find(p => p.id === listingId)
+            const title = point ? point.title : `Logement ${listingId}`
+            
+            // Créer une notification temporaire
+            const notification = document.createElement('div')
+            notification.className = 'fixed top-20 right-4 bg-blue-600 text-white px-4 py-2 rounded-lg shadow-lg z-50 max-w-sm'
+            notification.innerHTML = `
+                <div class="flex items-start gap-2">
+                    <div class="flex-1">
+                        <div class="font-medium text-sm">Logement non affiché</div>
+                        <div class="text-xs opacity-90 mt-1">${title}</div>
+                        <div class="text-xs opacity-75 mt-1">Ce logement n'est pas sur la page actuelle</div>
+                    </div>
+                    <button class="text-white/80 hover:text-white text-lg leading-none">&times;</button>
+                </div>
+            `
+            
+            document.body.appendChild(notification)
+            
+            // Supprimer la notification après 4 secondes ou au clic
+            const removeNotification = () => {
+                if (notification.parentNode) {
+                    notification.remove()
+                }
+            }
+            
+            notification.querySelector('button').addEventListener('click', removeNotification)
+            setTimeout(removeNotification, 4000)
+        }
+    }
+
+
     const applied = useMemo(() => ({ ...filters }), [filters])
 
     const params = useMemo(() => {
@@ -299,7 +461,7 @@ export default function App() {
             {!loading && view === 'grid' && <GridView items={items} />}
             {!loading && view === 'map' && (
                 <div className="grid grid-cols-12">
-                    <div className="col-span-12 lg:col-span-7 order-2 lg:order-1"><MapView points={geo} /></div>
+                    <div className="col-span-12 lg:col-span-7 order-2 lg:order-1"><MapView points={geo} onSelect={handleSelectOnMap} /></div>
                     <div className="col-span-12 lg:col-span-5 order-1 lg:order-2 max-h-[calc(100vh-56px)] overflow-auto p-3 space-y-3">
                         {items.map(item => <ListingCard key={item.id} item={item} />)}
                     </div>

@@ -230,58 +230,48 @@ def list_listings(
     sql += f"\nORDER BY {order_clause}\nLIMIT :limit OFFSET :offset"
 
     with closing(get_conn()) as conn:
-        # Construire la liste des paramètres pour les placeholders ? (amenities)
-        flat_params: List[Any] = []
-        for key, val in params.items():
-            if key != "images_preview":
-                pass
-        # On utilise execute avec dictionnaire pour les noms + tuple pour IN
-        # -> on construit un tuple final : (named params via dict) + (amenities via list)
+        # Préparer les paramètres pour l'exécution
         named_params = params.copy()
         named_params["limit"] = per_page
         named_params["offset"] = offset
-
-        # Exécuter COUNT d'abord
-        cur = conn.execute(sql_total, named_params if not am_list else (*[],))
-        # SQLite n'accepte pas l'union dict + list; on reconstruit les requêtes avec execute + parameters
-
-        # Pour simplifier, on reconstruit les requêtes avec `conn.execute` en substituant ? pour amenities sur une copie
-        def exec_with_am(sql_stmt: str):
-            # Remplace le dernier ? si mode=all pour COUNT len
-            values: List[Any] = []
-            # ordre: d'abord named params via `:name` → fournis via .execute(sql, named_params)
-            # puis placeholders ? (amenities), puis éventuellement le dernier ? pour COUNT si mode=all
-            am_vals = am_list[:]
-            if amenities and am_list:
-                if amenities_mode == "all":
-                    am_vals = am_vals + [len(am_list)]
-            return conn.execute(sql_stmt, (*am_vals,), named_params) if False else conn.execute(sql_stmt.replace(":images_preview", str(images_preview)), named_params if not am_list else named_params)
-
-        # Comme l’injection de placeholders mixtes (:name + ?) est verbeuse en sqlite3 pur,
-        # on fait deux chemins: sans amenities → dict; avec amenities → on fabrique le SQL avec des valeurs bindées
-
-        def build_sql_with_am(sql_stmt: str) -> (str, List[Any]):
+        
+        # Construire les paramètres pour les amenities (placeholders ?)
+        def build_final_params(sql_stmt: str, base_params: dict) -> (str, dict):
+            """Construit les paramètres finaux en remplaçant les placeholders ? par des noms"""
             if not am_list:
-                return sql_stmt, []
-            # On remplace :images_preview par sa valeur puis on utilisera `execute` avec la liste am + named
-            stmt = sql_stmt.replace(":images_preview", str(images_preview))
-            return stmt, am_list + ([len(am_list)] if amenities_mode == "all" else [])
+                return sql_stmt, base_params
+                
+            final_params = base_params.copy()
+            final_sql = sql_stmt
+            
+            # Remplacer les placeholders ? par des paramètres nommés
+            placeholder_count = sql_stmt.count('?')
+            if amenities_mode == "all":
+                # Pour mode "all": amenities + count
+                for i, amenity in enumerate(am_list):
+                    param_name = f"amenity_{i}"
+                    final_params[param_name] = amenity
+                    final_sql = final_sql.replace('?', f':{param_name}', 1)
+                # Le dernier ? est pour le count
+                final_params["amenity_count"] = len(am_list)
+                final_sql = final_sql.replace('?', ':amenity_count', 1)
+            else:
+                # Pour mode "any": juste les amenities
+                for i, amenity in enumerate(am_list):
+                    param_name = f"amenity_{i}"
+                    final_params[param_name] = amenity
+                    final_sql = final_sql.replace('?', f':{param_name}', 1)
+                    
+            return final_sql, final_params
 
-        # total
-        total_sql, total_args = build_sql_with_am(sql_total)
-        if total_args:
-            cur_total = conn.execute(total_sql, total_args)
-            total = cur_total.fetchone()[0]
-        else:
-            cur_total = conn.execute(total_sql, named_params)
-            total = cur_total.fetchone()[0]
+        # Exécuter COUNT
+        total_sql_final, total_params_final = build_final_params(sql_total, named_params)
+        cur_total = conn.execute(total_sql_final, total_params_final)
+        total = cur_total.fetchone()[0]
 
-        # items
-        items_sql, items_args = build_sql_with_am(sql)
-        if items_args:
-            cur_items = conn.execute(items_sql, items_args + [])
-        else:
-            cur_items = conn.execute(items_sql, named_params)
+        # Exécuter requête principale
+        items_sql_final, items_params_final = build_final_params(sql, named_params)
+        cur_items = conn.execute(items_sql_final, items_params_final)
         rows = cur_items.fetchall()
 
     data = []
@@ -328,31 +318,149 @@ def get_listing(listing_id: str):
 
 @app.get("/api/geo")
 def geo_points(
+        # recherche & localisation
+        q: Optional[str] = Query(None, description="Recherche: titre / ville / région"),
+        city: Optional[str] = None,
         region: Optional[str] = None,
+        department: Optional[str] = None,
+        country: Optional[str] = None,
+        # filtres numériques
+        price_min: Optional[float] = None,
         price_max: Optional[float] = None,
         rating_min: Optional[float] = None,
-        limit: int = Query(800, ge=1, le=5000)
+        rating_max: Optional[float] = None,
+        reviews_min: Optional[int] = None,
+        bedrooms_min: Optional[int] = None,
+        beds_min: Optional[int] = None,
+        bathrooms_min: Optional[float] = None,
+        guests_min: Optional[int] = None,
+        # booléens
+        guest_favorite: Optional[bool] = None,
+        superhost: Optional[bool] = None,
+        # amenities
+        amenities: Optional[str] = Query(None, description="Liste de noms d'amenities séparés par des virgules"),
+        amenities_mode: Literal["any","all"] = "any",
+        # limite
+        limit: int = Query(2000, ge=1, le=5000)
 ):
-    where = []
-    params: List = []
+    where: List[str] = []
+    params: Dict[str, Any] = {}
+
+    if q:
+        where.append("(l.title LIKE :q OR loc.city LIKE :q OR loc.region LIKE :q)")
+        params["q"] = f"%{q}%"
+    if city:
+        where.append("loc.city = :city")
+        params["city"] = city
     if region:
-        where.append("loc.region = ?")
-        params.append(region)
+        where.append("loc.region = :region")
+        params["region"] = region
+    if department:
+        where.append("loc.department = :department")
+        params["department"] = department
+    if country:
+        where.append("loc.country = :country")
+        params["country"] = country
+
+    if price_min is not None:
+        where.append("l.price_amount >= :price_min")
+        params["price_min"] = price_min
     if price_max is not None:
-        where.append("l.price_amount <= ?")
-        params.append(price_max)
+        where.append("l.price_amount <= :price_max")
+        params["price_max"] = price_max
     if rating_min is not None:
-        where.append("l.rating >= ?")
-        params.append(rating_min)
+        where.append("l.rating >= :rating_min")
+        params["rating_min"] = rating_min
+    if rating_max is not None:
+        where.append("l.rating <= :rating_max")
+        params["rating_max"] = rating_max
+    if reviews_min is not None:
+        where.append("l.reviews_count >= :reviews_min")
+        params["reviews_min"] = reviews_min
+    if bedrooms_min is not None:
+        where.append("l.bedrooms >= :bedrooms_min")
+        params["bedrooms_min"] = bedrooms_min
+    if beds_min is not None:
+        where.append("l.beds >= :beds_min")
+        params["beds_min"] = beds_min
+    if bathrooms_min is not None:
+        where.append("l.bathrooms >= :bathrooms_min")
+        params["bathrooms_min"] = bathrooms_min
+    if guests_min is not None:
+        where.append("l.guests >= :guests_min")
+        params["guests_min"] = guests_min
+
+    if guest_favorite is not None:
+        where.append("l.guest_favorite = :guest_favorite")
+        params["guest_favorite"] = 1 if guest_favorite else 0
+    if superhost is not None:
+        where.append("l.superhost = :superhost")
+        params["superhost"] = 1 if superhost else 0
+
+    # Filtre amenities (par noms)
+    am_list: List[str] = []
+    if amenities:
+        am_list = [a.strip() for a in amenities.split(",") if a.strip()]
+        if am_list:
+            if amenities_mode == "all":
+                where.append(
+                    "l.id IN ("
+                    " SELECT la.listing_id FROM listing_amenities la"
+                    " JOIN amenities a ON a.id = la.amenity_id"
+                    f" WHERE a.name IN ({','.join(['?']*len(am_list))})"
+                    " GROUP BY la.listing_id HAVING COUNT(DISTINCT a.name) = ?"
+                    ")"
+                )
+            else:
+                where.append(
+                    "EXISTS ("
+                    " SELECT 1 FROM listing_amenities la"
+                    " JOIN amenities a ON a.id = la.amenity_id"
+                    " WHERE la.listing_id = l.id"
+                    f" AND a.name IN ({','.join(['?']*len(am_list))})"
+                    ")"
+                )
 
     sql = (
-            "SELECT l.id, l.title, l.url, l.price_amount, loc.latitude AS lat, loc.longitude AS lng, "
-            "(SELECT url FROM images WHERE listing_id=l.id ORDER BY order_index ASC, id ASC LIMIT 1) AS image_url "
-            "FROM listings l LEFT JOIN locations loc ON loc.listing_id=l.id "
-            + (" WHERE " + " AND ".join(where) if where else "")
-            + " ORDER BY l.price_amount ASC LIMIT ?"
+        "SELECT l.id, l.title, l.url, l.price_amount, loc.latitude AS lat, loc.longitude AS lng, "
+        "(SELECT url FROM images WHERE listing_id=l.id ORDER BY order_index ASC, id ASC LIMIT 1) AS image_url "
+        "FROM listings l LEFT JOIN locations loc ON loc.listing_id=l.id"
     )
-    params.append(limit)
+    
+    if where:
+        sql += "\nWHERE " + " AND ".join([w for w in where if w])
+    
+    sql += f"\nORDER BY l.price_amount ASC\nLIMIT :limit"
+    params["limit"] = limit
+    
     with closing(get_conn()) as conn:
-        rows = conn.execute(sql, params).fetchall()
+        # Construire les paramètres finaux comme pour l'endpoint listings
+        def build_final_params(sql_stmt: str, base_params: dict) -> (str, dict):
+            if not am_list:
+                return sql_stmt, base_params
+                
+            final_params = base_params.copy()
+            final_sql = sql_stmt
+            
+            if amenities_mode == "all":
+                # Pour mode "all": amenities + count
+                for i, amenity in enumerate(am_list):
+                    param_name = f"amenity_{i}"
+                    final_params[param_name] = amenity
+                    final_sql = final_sql.replace('?', f':{param_name}', 1)
+                # Le dernier ? est pour le count
+                final_params["amenity_count"] = len(am_list)
+                final_sql = final_sql.replace('?', ':amenity_count', 1)
+            else:
+                # Pour mode "any": juste les amenities
+                for i, amenity in enumerate(am_list):
+                    param_name = f"amenity_{i}"
+                    final_params[param_name] = amenity
+                    final_sql = final_sql.replace('?', f':{param_name}', 1)
+                    
+            return final_sql, final_params
+
+        final_sql, final_params = build_final_params(sql, params)
+        rows = conn.execute(final_sql, final_params).fetchall()
+    
     return {"items": [dict(r) for r in rows]}

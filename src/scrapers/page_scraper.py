@@ -2,11 +2,49 @@
 
 import re
 from typing import List, Optional
+from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
 from ..models.listing import Listing, Location
 from ..parsers.text_parser import parse_listing_element
 from ..parsers.location_parser import parse_location_string, enrich_location_with_french_api
 from .detail_scraper import scrape_listing_details
+
+
+def normalize_image_url(url: str, width: int = 480) -> str:
+    """Normalize image URL to use a specific width and remove duplicates.
+    
+    Parameters
+    ----------
+    url : str
+        The original image URL
+    width : int
+        The desired width (default: 480)
+        
+    Returns
+    -------
+    str
+        Normalized URL with im_w parameter set to the specified width
+    """
+    if not url or 'muscache.com/im/pictures/' not in url:
+        return url
+    
+    # Parse the URL
+    parsed = urlparse(url)
+    query_params = parse_qs(parsed.query)
+    
+    # Set the width parameter
+    query_params['im_w'] = [str(width)]
+    
+    # Remove other size-related parameters that might cause duplicates
+    params_to_remove = ['im_h', 'im_q']
+    for param in params_to_remove:
+        query_params.pop(param, None)
+    
+    # Reconstruct the URL
+    new_query = urlencode(query_params, doseq=True)
+    new_parsed = parsed._replace(query=new_query)
+    
+    return urlunparse(new_parsed)
 
 
 def scrape_listings_from_page(page, fetch_details: bool = False, max_retries: int = 5, restart_browser_callback=None) -> List[Listing]:
@@ -97,11 +135,16 @@ def scrape_listings_from_page(page, fetch_details: bool = False, max_retries: in
                     if src and 'muscache.com/im/pictures/' in src:
                         images.append(src)
 
-                # Remove duplicates while preserving order
-                unique_images = []
+                # Normalize images to 480px width and remove duplicates based on base URL
+                normalized_images = {}
                 for img in images:
-                    if img not in unique_images:
-                        unique_images.append(img)
+                    normalized_url = normalize_image_url(img, width=480)
+                    # Use the base path as key to avoid duplicates of same image with different sizes
+                    base_path = normalized_url.split('?')[0] if '?' in normalized_url else normalized_url
+                    if base_path not in normalized_images:
+                        normalized_images[base_path] = normalized_url
+                
+                unique_images = list(normalized_images.values())
 
                 # Check for guest favorite badge
                 guest_favorite = False
