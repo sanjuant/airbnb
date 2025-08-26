@@ -817,10 +817,10 @@ function MapViewContainer({ geo }) {
     
     return (
         <div className="grid lg:grid-cols-2 gap-4 p-3">
-            <div className="order-2 lg:order-1">
+            <div className="order-1 lg:order-1">
                 <MapView points={geo} onSelect={handleSelectOnMap} />
             </div>
-            <div className="order-1 lg:order-2 space-y-4">
+            <div className="order-2 lg:order-2 space-y-4">
                 {loading && (
                     <div className="bg-white border rounded-xl p-6 text-center">
                         <div className="text-gray-500">Chargement du logement...</div>
