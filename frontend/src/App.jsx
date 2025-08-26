@@ -5,11 +5,19 @@ import L from 'leaflet'
 import 'leaflet-gesture-handling'
 import 'leaflet-gesture-handling/dist/leaflet-gesture-handling.css'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const API = import.meta.env.VITE_API_URL || ''
+
+// Fix pour les icônes par défaut de Leaflet
+delete L.Icon.Default.prototype._getIconUrl
+L.Icon.Default.mergeOptions({
+    iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
+    iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
+    shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+})
 
 const markerIcon = new L.Icon({
-    iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-    shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+    iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
+    shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
     iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34], shadowSize: [41, 41]
 })
 
@@ -210,13 +218,13 @@ function Carousel({ images = [] }) {
 }
 
 function ListingCard({ item }) {
-    const { id, title, url, price_amount, price_currency, rating, reviews_count, guests, bedrooms, beds, bathrooms, city, region, images = [], amenities = [] } = item
+    const { id, title, url, price_amount, price_currency, rating, reviews_count, guests, bedrooms, beds, bathrooms, city, department, region, images = [], amenities = [] } = item
     return (
         <div className="flex flex-col border rounded-xl overflow-hidden hover:shadow transition bg-white" id={`listing-${id}`}>
             <Carousel images={images.length ? images : (item.image_url ? [item.image_url] : [])} />
             <div className="p-3 space-y-2">
                 <div className="font-medium line-clamp-1">{title}</div>
-                <div className="text-sm text-gray-600 line-clamp-1">{[city, region].filter(Boolean).join(' · ')}</div>
+                <div className="text-sm text-gray-600 line-clamp-1">{[city, department, region].filter(Boolean).join(' · ')}</div>
                 <div className="text-sm">{guests ?? '—'} voyageurs · {bedrooms ?? '—'} ch · {beds ?? '—'} lits · {bathrooms ?? '—'} sdb</div>
                 <div className="flex flex-wrap gap-1">
                     {amenities.slice(0,6).map((a, i) => (
@@ -259,7 +267,7 @@ function ListView({ items }) {
                         </div>
                         <div className="col-span-12 sm:col-span-8 md:col-span-9 flex flex-col gap-2">
                             <div className="text-lg font-semibold hover:underline">{item.title}</div>
-                            <div className="text-gray-600">{[item.city, item.region].filter(Boolean).join(' · ')}</div>
+                            <div className="text-gray-600">{[item.city, item.department, item.region].filter(Boolean).join(' · ')}</div>
                             <div className="text-sm">{item.guests ?? '—'} voyageurs · {item.bedrooms ?? '—'} ch · {item.beds ?? '—'} lits · {item.bathrooms ?? '—'} sdb</div>
                             <div className="flex flex-wrap gap-1">
                                 {item.amenities?.slice(0,8).map((a, i) => <span key={i} className="text-xs bg-gray-100 px-2 py-1 rounded-full">{a}</span>)}
@@ -291,17 +299,26 @@ function ListView({ items }) {
 function MapView({ points, onSelect }) {
     const items = points.filter(p => p.lat != null && p.lng != null)
     
+    // Debug pour mobile
+    console.log(`MapView: ${points.length} points total, ${items.length} avec coordonnées GPS`)
+    
     return (
         <div className="h-96 lg:h-[650px]">
             <MapContainer 
                 center={[46.5, 2.5]} 
                 zoom={6} 
                 scrollWheelZoom={false}
-                gestureHandling={true}
+                gestureHandling={'mobile'}
                 className="h-full w-full rounded-lg border"
             >
                 <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap"/>
                 <FitBounds points={items} />
+                
+                {/* Marqueur de test pour debug mobile */}
+                <Marker position={[46.5, 2.5]} icon={markerIcon}>
+                    <Popup>Marqueur de test - centre France</Popup>
+                </Marker>
+                
                 {items.map(p => (
                     <Marker
                         key={p.id}
