@@ -347,8 +347,15 @@ def list_listings(
 
         # Exécuter requête principale
         items_sql_final, items_params_final = build_final_params(sql, named_params)
+        
+        # Debug: afficher la requête et les paramètres pour comparaison
+        print(f"LISTINGS SQL: {items_sql_final}")
+        print(f"LISTINGS PARAMS: {items_params_final}")
+        
         cur_items = conn.execute(items_sql_final, items_params_final)
         rows = cur_items.fetchall()
+        
+        print(f"LISTINGS RESULTS: {len(rows)} items found")
 
     data = []
     for r in rows:
@@ -395,11 +402,11 @@ def get_listing(listing_id: str):
 @app.get("/api/geo")
 def geo_points(
         # recherche & localisation
-        q: Optional[str] = Query(None, description="Recherche: titre / ville / région"),
-        city: Optional[str] = None,
-        region: Optional[str] = None,
-        department: Optional[str] = None,
-        country: Optional[str] = None,
+        q: Optional[str] = Query(None, description="Recherche: titre / ville / région / département"),
+        city: Optional[str] = Query(None, description="Ville(s) - multiples séparées par des virgules"),
+        region: Optional[str] = Query(None, description="Région(s) - multiples séparées par des virgules"),
+        department: Optional[str] = Query(None, description="Département(s) - multiples séparés par des virgules"),
+        country: Optional[str] = Query(None, description="Pays - multiples séparés par des virgules"),
         # filtres numériques
         price_min: Optional[float] = None,
         price_max: Optional[float] = None,
@@ -423,20 +430,57 @@ def geo_points(
     params: Dict[str, Any] = {}
 
     if q:
-        where.append("(l.title LIKE :q OR loc.city LIKE :q OR loc.region LIKE :q)")
+        where.append("(l.title LIKE :q OR loc.city LIKE :q OR loc.region LIKE :q OR loc.department LIKE :q)")
         params["q"] = f"%{q}%"
+    
+    # Support multiple values for geographical filters (comma-separated)
     if city:
-        where.append("loc.city = :city")
-        params["city"] = city
+        cities = [c.strip() for c in city.split(",") if c.strip()]
+        if cities:
+            if len(cities) == 1:
+                where.append("loc.city = :city")
+                params["city"] = cities[0]
+            else:
+                placeholders = [f":city_{i}" for i in range(len(cities))]
+                where.append(f"loc.city IN ({','.join(placeholders)})")
+                for i, c in enumerate(cities):
+                    params[f"city_{i}"] = c
+                    
     if region:
-        where.append("loc.region = :region")
-        params["region"] = region
+        regions = [r.strip() for r in region.split(",") if r.strip()]
+        if regions:
+            if len(regions) == 1:
+                where.append("loc.region = :region")
+                params["region"] = regions[0]
+            else:
+                placeholders = [f":region_{i}" for i in range(len(regions))]
+                where.append(f"loc.region IN ({','.join(placeholders)})")
+                for i, r in enumerate(regions):
+                    params[f"region_{i}"] = r
+                    
     if department:
-        where.append("loc.department = :department")
-        params["department"] = department
+        departments = [d.strip() for d in department.split(",") if d.strip()]
+        if departments:
+            if len(departments) == 1:
+                where.append("loc.department = :department")
+                params["department"] = departments[0]
+            else:
+                placeholders = [f":department_{i}" for i in range(len(departments))]
+                where.append(f"loc.department IN ({','.join(placeholders)})")
+                for i, d in enumerate(departments):
+                    params[f"department_{i}"] = d
+                    
     if country:
-        where.append("loc.country = :country")
-        params["country"] = country
+        countries = [c.strip() for c in country.split(",") if c.strip()]
+        if countries:
+            if len(countries) == 1:
+                where.append("loc.country = :country")
+                params["country"] = countries[0]
+            else:
+                placeholders = [f":country_{i}" for i in range(len(countries))]
+                where.append(f"loc.country IN ({','.join(placeholders)})")
+                for i, c in enumerate(countries):
+                    params[f"country_{i}"] = c
 
     if price_min is not None:
         where.append("l.price_amount >= :price_min")
@@ -487,6 +531,7 @@ def geo_points(
                     " GROUP BY la.listing_id HAVING COUNT(DISTINCT a.name) = ?"
                     ")"
                 )
+                params[f"am_all_count"] = len(am_list)
             else:
                 where.append(
                     "EXISTS ("
@@ -537,6 +582,13 @@ def geo_points(
             return final_sql, final_params
 
         final_sql, final_params = build_final_params(sql, params)
+        
+        # Debug: afficher la requête et les paramètres
+        print(f"GEO SQL: {final_sql}")
+        print(f"GEO PARAMS: {final_params}")
+        
         rows = conn.execute(final_sql, final_params).fetchall()
+        
+        print(f"GEO RESULTS: {len(rows)} items found")
     
     return {"items": [dict(r) for r in rows]}

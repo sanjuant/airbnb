@@ -108,7 +108,7 @@ function useGeo(filters) {
         for (const [key, value] of Object.entries(filters)) {
             if (value === '' || value == null) continue
             if (key === 'amenities' && Array.isArray(value) && value.length) {
-                params[key] = value.join(',')
+                params[key] = value.join('||')
             } else if (value !== undefined && value !== null && value !== '') {
                 params[key] = value
             }
@@ -123,12 +123,15 @@ function useGeo(filters) {
 
 function FitBounds({ points, disabled = false }) {
     const map = useMap()
+    const [hasInitialized, setHasInitialized] = useState(false)
+    
     useEffect(() => {
-        if (disabled) return // Ne pas recentrer si désactivé
+        if (disabled || hasInitialized) return // Ne pas recentrer si désactivé ou déjà initialisé
         const coords = points.filter(p => p.lat != null && p.lng != null).map(p => [p.lat, p.lng])
         if (!coords.length) return
         map.fitBounds(L.latLngBounds(coords).pad(0.2))
-    }, [points, disabled])
+        setHasInitialized(true) // Marquer comme initialisé
+    }, [points, disabled, hasInitialized, map])
     return null
 }
 
@@ -302,7 +305,7 @@ function MapView({ points, onSelect }) {
     console.log(`MapView: ${points.length} points total, ${items.length} avec coordonnées GPS`)
     
     return (
-        <div className="h-96 lg:h-[650px]">
+        <div className="h-[500px] lg:h-[800px]">
             <MapContainer 
                 center={[46.5, 2.5]} 
                 zoom={6} 
@@ -821,19 +824,20 @@ function MapViewContainer({ geo }) {
                 <MapView points={geo} onSelect={handleSelectOnMap} />
             </div>
             <div className="order-2 lg:order-2 space-y-4">
-                {loading && (
-                    <div className="bg-white border rounded-xl p-6 text-center">
-                        <div className="text-gray-500">Chargement du logement...</div>
+                {selectedListing ? (
+                    <div className="relative">
+                        {loading && (
+                            <div className="absolute inset-0 bg-white/80 backdrop-blur-sm z-10 flex items-center justify-center rounded-xl">
+                                <div className="text-gray-500">Chargement...</div>
+                            </div>
+                        )}
+                        <SelectedListingCard 
+                            listing={selectedListing} 
+                            onClose={handleCloseCard} 
+                        />
                     </div>
-                )}
-                {!loading && selectedListing && (
-                    <SelectedListingCard 
-                        listing={selectedListing} 
-                        onClose={handleCloseCard} 
-                    />
-                )}
-                {!loading && !selectedListing && (
-                    <div className="bg-gray-50 border-2 border-dashed border-gray-300 rounded-xl p-6 text-center">
+                ) : (
+                    <div className="bg-gray-50 border-2 border-dashed border-gray-300 rounded-xl p-6 text-center h-[500px] lg:h-[800px] flex flex-col items-center justify-center">
                         <div className="text-gray-500 mb-2">📍 Cliquez sur un marqueur</div>
                         <div className="text-sm text-gray-400">Sélectionnez un logement sur la carte pour voir ses détails ici</div>
                     </div>
@@ -869,133 +873,6 @@ export default function App() {
     const [perPage, setPerPage] = useState(24)
     const [mapKeepFocus, setMapKeepFocus] = useState(false) // État pour préserver le focus de la carte
 
-    const listRef = useRef(null)
-    
-    const handleFindAndNavigateToListing = async (listingId) => {
-        try {
-            // Récupérer tous les résultats par petits lots
-            const searchParams = { ...params }
-            delete searchParams.page
-            delete searchParams.per_page
-            
-            let allItems = []
-            let currentPage = 1
-            const batchSize = 100 // Taille de lot acceptable
-            
-            // Faire plusieurs appels pour récupérer tous les résultats
-            while (true) {
-                const batchParams = { ...searchParams, page: currentPage, per_page: batchSize }
-                const response = await axios.get(`${API}/api/listings`, { 
-                    params: batchParams,
-                    timeout: 10000
-                })
-                
-                const batchItems = response.data.items || []
-                const total = response.data.total || 0
-                
-                allItems = allItems.concat(batchItems)
-                
-                // Si on a moins que la taille de lot ou qu'on a tout récupéré, on s'arrête
-                if (batchItems.length < batchSize || allItems.length >= total) {
-                    break
-                }
-                
-                currentPage++
-            }
-            
-            // Trouver l'index du logement
-            const itemIndex = allItems.findIndex(item => item.id === listingId)
-            
-            if (itemIndex !== -1) {
-                // Calculer la page où se trouve le logement
-                const targetPage = Math.floor(itemIndex / perPage) + 1
-                
-                if (targetPage !== page) {
-                    // En vue carte, changement de page en AJAX sans recharger
-                    if (view === 'map') {
-                        // Changer de page silencieusement
-                        setPage(targetPage)
-                        
-                        // Attendre le chargement AJAX, puis scroller
-                        setTimeout(() => {
-                            const container = document.querySelector('.overflow-auto.p-3.space-y-3') ||
-                                             document.querySelector('[class*="overflow-auto"]') ||
-                                             listRef.current
-                            const newEl = document.getElementById(`listing-${listingId}`)
-
-                            if (newEl && container) {
-                                const containerRect = container.getBoundingClientRect()
-                                const elRect = newEl.getBoundingClientRect()
-                                const currentScrollTop = container.scrollTop
-                                const targetScrollTop = currentScrollTop + (elRect.top - containerRect.top) - 20
-                                
-                                container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' })
-                                
-                                // Effet visuel
-                                newEl.classList.add('ring-2', 'ring-blue-500', 'rounded-xl')
-                                setTimeout(() => newEl.classList.remove('ring-2', 'ring-blue-500'), 2000)
-                            }
-                        }, 300) // Délai réduit pour l'AJAX
-                    } else {
-                        // En vue liste/grille, changement normal avec rechargement
-                        setPage(targetPage)
-                        
-                        setTimeout(() => {
-                            const container = document.querySelector('.overflow-auto.p-3.space-y-3') ||
-                                             document.querySelector('[class*="overflow-auto"]') ||
-                                             listRef.current
-                            const newEl = document.getElementById(`listing-${listingId}`)
-
-                            if (newEl && container) {
-                                const containerRect = container.getBoundingClientRect()
-                                const elRect = newEl.getBoundingClientRect()
-                                const currentScrollTop = container.scrollTop
-                                const targetScrollTop = currentScrollTop + (elRect.top - containerRect.top) - 20
-                                
-                                container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' })
-                                
-                                // Effet visuel
-                                newEl.classList.add('ring-2', 'ring-blue-500', 'rounded-xl')
-                                setTimeout(() => newEl.classList.remove('ring-2', 'ring-blue-500'), 2000)
-                            }
-                        }, 500)
-                    }
-                }
-            } else {
-                // Logement non trouvé (ne devrait pas arriver si les filtres sont cohérents)
-                console.warn('❌ Logement non trouvé dans les résultats filtrés:', listingId)
-            }
-        } catch (error) {
-            console.error('❌ Erreur lors de la recherche du logement:', error)
-        }
-    }
-
-    const handleSelectOnMap = (listingId) => {
-
-        const container = document.querySelector('.overflow-auto.p-3.space-y-3') || 
-                         document.querySelector('[class*="overflow-auto"]') ||
-                         listRef.current
-        const el = document.getElementById(`listing-${listingId}`)
-        
-        if (container && el) {
-            // L'élément est dans la liste actuelle - scroll vers lui
-            const containerRect = container.getBoundingClientRect()
-            const elRect = el.getBoundingClientRect()
-            const currentScrollTop = container.scrollTop
-            const targetScrollTop = currentScrollTop + (elRect.top - containerRect.top) - 20
-            
-            container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' })
-            
-            // Effet visuel temporaire
-            el.classList.add('ring-2', 'ring-blue-500', 'rounded-xl')
-            setTimeout(() => el.classList.remove('ring-2', 'ring-blue-500'), 2000)
-        } else if (!el) {
-            // L'élément n'est pas dans la liste actuelle - chercher la bonne page
-            handleFindAndNavigateToListing(listingId)
-        } else {
-            console.log('❌ Container non trouvé')
-        }
-    }
 
 
     const applied = useMemo(() => ({ ...filters }), [filters])
