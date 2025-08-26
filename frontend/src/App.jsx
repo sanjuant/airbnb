@@ -30,16 +30,63 @@ function useAmenities() {
     return items
 }
 
-function useListings(params) {
+function useLocationOptions() {
+    const [options, setOptions] = useState({ cities: [], departments: [], regions: [], countries: [] })
+    useEffect(() => { 
+        axios.get(`${API}/api/locations/options`)
+            .then(r => setOptions(r.data))
+            .catch(() => setOptions({ cities: [], departments: [], regions: [], countries: [] }))
+    }, [])
+    return options
+}
+
+function useListings(params, isMapView = false) {
     const [data, setData] = useState({ total: 0, items: [], loading: true, page: 1, per_page: params.per_page || 24 })
+    const prevParamsRef = useRef(null)
+    
     useEffect(() => {
         let cancelled = false
-        setData(d => ({ ...d, loading: true }))
+        const currentParams = JSON.stringify(params)
+        const prevParams = prevParamsRef.current
+        
+        // En vue carte, ne pas afficher loading si seule la page change
+        const isPageOnlyChange = isMapView && prevParams && (() => {
+            const prev = JSON.parse(prevParams)
+            const curr = JSON.parse(currentParams)
+            return Object.keys(curr).every(key => {
+                if (key === 'page') return true // Ignore page changes
+                return prev[key] === curr[key]
+            })
+        })()
+        
+        if (!isPageOnlyChange) {
+            setData(d => ({ ...d, loading: true }))
+        }
+        
         axios.get(`${API}/api/listings`, { params })
-            .then(r => { if (!cancelled) setData({ total: r.data.total, items: r.data.items, loading: false, page: r.data.page, per_page: r.data.per_page }) })
-            .catch(() => { if (!cancelled) setData({ total: 0, items: [], loading: false, page: 1, per_page: params.per_page || 24 }) })
+            .then(r => { 
+                if (!cancelled) setData({ 
+                    total: r.data.total, 
+                    items: r.data.items, 
+                    loading: false, 
+                    page: r.data.page, 
+                    per_page: r.data.per_page 
+                }) 
+            })
+            .catch(() => { 
+                if (!cancelled) setData({ 
+                    total: 0, 
+                    items: [], 
+                    loading: false, 
+                    page: 1, 
+                    per_page: params.per_page || 24 
+                }) 
+            })
+        
+        prevParamsRef.current = currentParams
         return () => { cancelled = true }
-    }, [JSON.stringify(params)])
+    }, [JSON.stringify(params), isMapView])
+    
     return data
 }
 
@@ -243,14 +290,15 @@ function ListView({ items }) {
 
 function MapView({ points, onSelect }) {
     const items = points.filter(p => p.lat != null && p.lng != null)
+    
     return (
-        <div className="h-[calc(100vh-56px)]">
+        <div className="h-96 lg:h-[650px]">
             <MapContainer 
                 center={[46.5, 2.5]} 
                 zoom={6} 
                 scrollWheelZoom={false}
                 gestureHandling={true}
-                className="h-full w-full"
+                className="h-full w-full rounded-lg border"
             >
                 <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap"/>
                 <FitBounds points={items} />
@@ -281,56 +329,384 @@ function MapView({ points, onSelect }) {
     )
 }
 
+// Groupement intelligent des amenities
+function groupAmenities(amenities) {
+    const groups = {}
+    const ungrouped = []
+    
+    amenities.forEach(amenity => {
+        const name = amenity.name
+        let grouped = false
+        
+        // Patterns de regroupement
+        const patterns = [
+            { prefix: 'Vue', group: '🏞️ Vues' },
+            { prefix: 'TV', group: '📺 Télévision' },
+            { prefix: 'Télévision', group: '📺 Télévision' },
+            { prefix: 'Piscine', group: '🏊‍♀️ Piscines' },
+            { prefix: 'Wifi', group: '📶 Internet' },
+            { prefix: 'Vitesse', group: '📶 Internet' },
+            { prefix: 'Connexion', group: '📶 Internet' },
+            { prefix: 'Lave-linge', group: '🧺 Lessive' },
+            { prefix: 'Sèche-linge', group: '🧺 Lessive' },
+            { prefix: 'Sèche-cheveux', group: '🧼 Salle de bain' },
+            { prefix: 'Baignoire', group: '🧼 Salle de bain' },
+            { prefix: 'Parking', group: '🚗 Stationnement' },
+            { prefix: 'Garage', group: '🚗 Stationnement' },
+            { prefix: 'Stationnement', group: '🚗 Stationnement' },
+            { prefix: 'Allée de stationnement', group: '🚗 Stationnement' },
+            { prefix: 'Abri voiture', group: '🚗 Stationnement' },
+            { prefix: 'Jacuzzi', group: '🛁 Spa & Bien-être' },
+            { prefix: 'Sauna', group: '🛁 Spa & Bien-être' },
+            { prefix: 'Salle de sport', group: '🛁 Spa & Bien-être' },
+            { prefix: 'Cheminée', group: '🔥 Chauffage' },
+            { prefix: 'Climatisation', group: '❄️ Refroidissement' },
+            { prefix: 'Climatiseur', group: '❄️ Refroidissement' },
+            { prefix: 'Cuisine', group: '🍳 Cuisine' },
+            { prefix: 'Four', group: '🍳 Cuisine' },
+            { prefix: 'Réfrigérateur', group: '🍳 Cuisine' },
+            { prefix: 'Lit parapluie', group: '👶 Enfants' },
+            { prefix: 'Lit pour bébé', group: '👶 Enfants' },
+            { prefix: 'Chaise haute', group: '👶 Enfants' },
+            { prefix: 'Livres et jouets', group: '👶 Enfants' },
+            { prefix: 'Patio', group: '🌿 Extérieur' },
+            { prefix: 'Privé : patio', group: '🌿 Extérieur' },
+            { prefix: 'Arrière-cour', group: '🌿 Extérieur' },
+            { prefix: 'Front de mer', group: '🌿 Extérieur' },
+            { prefix: 'Accès', group: '🌿 Extérieur' },
+            { prefix: 'Brasero', group: '🌿 Extérieur' }
+        ]
+        
+        for (const pattern of patterns) {
+            if (name.startsWith(pattern.prefix)) {
+                if (!groups[pattern.group]) groups[pattern.group] = []
+                groups[pattern.group].push(amenity)
+                grouped = true
+                break
+            }
+        }
+        
+        if (!grouped) {
+            ungrouped.push(amenity)
+        }
+    })
+    
+    // Ajouter les non-groupés dans "Autres"
+    if (ungrouped.length > 0) {
+        groups['🏠 Autres'] = ungrouped
+    }
+    
+    return groups
+}
+
+function MultiSelect({ options, values, onChange, placeholder, className }) {
+    const [isOpen, setIsOpen] = useState(false)
+    const ref = useRef(null)
+    
+    useEffect(() => {
+        const handleClickOutside = (event) => {
+            if (ref.current && !ref.current.contains(event.target)) {
+                setIsOpen(false)
+            }
+        }
+        document.addEventListener('mousedown', handleClickOutside)
+        return () => document.removeEventListener('mousedown', handleClickOutside)
+    }, [])
+    
+    const toggleValue = (value) => {
+        if (values.includes(value)) {
+            onChange(values.filter(v => v !== value))
+        } else {
+            onChange([...values, value])
+        }
+    }
+    
+    const displayText = values.length === 0 ? placeholder : `${values.length} sélectionné(s)`
+    
+    return (
+        <div ref={ref} className={`relative ${className}`}>
+            <button
+                type="button"
+                onClick={() => setIsOpen(!isOpen)}
+                className="w-full px-3 py-2 border rounded-lg text-left bg-white flex justify-between items-center"
+            >
+                <span className={values.length === 0 ? 'text-gray-400' : ''}>{displayText}</span>
+                <span>{isOpen ? '▲' : '▼'}</span>
+            </button>
+            
+            {isOpen && (
+                <div className="absolute z-50 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-60 overflow-auto">
+                    {options.map(option => (
+                        <label key={option.value} className="flex items-center p-2 hover:bg-gray-50 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={values.includes(option.value)}
+                                onChange={() => toggleValue(option.value)}
+                                className="mr-2"
+                            />
+                            <span className="flex-1">{option.value}</span>
+                            <span className="text-xs text-gray-500">({option.count})</span>
+                        </label>
+                    ))}
+                </div>
+            )}
+        </div>
+    )
+}
+
 function Filters({ filters, setFilters, apply }) {
     const amenities = useAmenities()
+    const locationOptions = useLocationOptions()
     const [amSelected, setAmSelected] = useState([])
-    useEffect(() => { setAmSelected(filters.amenities || []) }, [filters.amenities])
+    const [expandedGroups, setExpandedGroups] = useState({})
+    const [amenitiesExpanded, setAmenitiesExpanded] = useState(false)
+    
+    useEffect(() => { 
+        setAmSelected(filters.amenities || [])
+        // Auto-expand groups that have selected items
+        const grouped = groupAmenities(amenities)
+        const newExpanded = {}
+        Object.entries(grouped).forEach(([groupName, groupAmenities]) => {
+            const hasSelected = groupAmenities.some(a => (filters.amenities || []).includes(a.name))
+            if (hasSelected) newExpanded[groupName] = true
+        })
+        setExpandedGroups(newExpanded)
+    }, [filters.amenities, amenities])
 
     const toggleAmenity = (name) => {
         setAmSelected(prev => prev.includes(name) ? prev.filter(x => x !== name) : [...prev, name])
     }
+    
+    const toggleGroup = (groupName) => {
+        setExpandedGroups(prev => ({ ...prev, [groupName]: !prev[groupName] }))
+    }
+
+    const groupedAmenities = groupAmenities(amenities)
+
+    // Options pour les selects
+    const ratingOptions = [1, 2, 3, 4, 5].map(r => ({ value: r, label: `${r} étoile${r > 1 ? 's' : ''}` }))
+    const reviewsOptions = [
+        { value: 0, label: 'Aucun minimum' },
+        { value: 10, label: '10+ avis' },
+        { value: 20, label: '20+ avis' },
+        { value: 30, label: '30+ avis' },
+        { value: 50, label: '50+ avis' },
+        { value: 100, label: '100+ avis' },
+        { value: 200, label: '200+ avis' },
+        { value: 500, label: '500+ avis' }
+    ]
+    const bedroomsOptions = [1, 2, 3, 4, 5, 6].map(r => ({ value: r, label: `${r}${r === 6 ? '+' : ''} chambre${r > 1 ? 's' : ''}` }))
+    const bedsOptions = [1, 2, 3, 4, 5, 6].map(r => ({ value: r, label: `${r}${r === 6 ? '+' : ''} lit${r > 1 ? 's' : ''}` }))
+    const bathroomsOptions = [1, 1.5, 2, 2.5, 3, 4].map(r => ({ value: r, label: `${r}${r === 4 ? '+' : ''} sdb` }))
+    const guestsOptions = [1, 2, 3, 4, 5, 6, 8, 10, 12].map(r => ({ value: r, label: `${r}${r === 12 ? '+' : ''} voyageur${r > 1 ? 's' : ''}` }))
 
     return (
-        <div className="p-3 bg-white border-b space-y-2">
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                <input className="px-3 py-2 border rounded-lg" placeholder="Ville" value={filters.city||''} onChange={e=>setFilters(f=>({...f, city:e.target.value}))} />
-                <input className="px-3 py-2 border rounded-lg" placeholder="Région" value={filters.region||''} onChange={e=>setFilters(f=>({...f, region:e.target.value}))} />
-                <input className="px-3 py-2 border rounded-lg" placeholder="Pays" value={filters.country||''} onChange={e=>setFilters(f=>({...f, country:e.target.value}))} />
-                <input className="px-3 py-2 border rounded-lg" placeholder="Recherche (titre, ville, région)" value={filters.q||''} onChange={e=>setFilters(f=>({...f, q:e.target.value}))} />
-            </div>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-6 gap-2">
-                <input type="number" className="px-3 py-2 border rounded-lg" placeholder="Prix min" value={filters.price_min||''} onChange={e=>setFilters(f=>({...f, price_min:e.target.value}))} />
-                <input type="number" className="px-3 py-2 border rounded-lg" placeholder="Prix max" value={filters.price_max||''} onChange={e=>setFilters(f=>({...f, price_max:e.target.value}))} />
-                <input type="number" step="0.01" className="px-3 py-2 border rounded-lg" placeholder="Note min" value={filters.rating_min||''} onChange={e=>setFilters(f=>({...f, rating_min:e.target.value}))} />
-                <input type="number" className="px-3 py-2 border rounded-lg" placeholder="Avis min" value={filters.reviews_min||''} onChange={e=>setFilters(f=>({...f, reviews_min:e.target.value}))} />
-                <input type="number" className="px-3 py-2 border rounded-lg" placeholder="Chambres min" value={filters.bedrooms_min||''} onChange={e=>setFilters(f=>({...f, bedrooms_min:e.target.value}))} />
-                <input type="number" className="px-3 py-2 border rounded-lg" placeholder="Lits min" value={filters.beds_min||''} onChange={e=>setFilters(f=>({...f, beds_min:e.target.value}))} />
-                <input type="number" step="0.5" className="px-3 py-2 border rounded-lg" placeholder="Sdb min" value={filters.bathrooms_min||''} onChange={e=>setFilters(f=>({...f, bathrooms_min:e.target.value}))} />
-                <input type="number" className="px-3 py-2 border rounded-lg" placeholder="Voyageurs min" value={filters.guests_min||''} onChange={e=>setFilters(f=>({...f, guests_min:e.target.value}))} />
-                <label className="inline-flex items-center gap-2"><input type="checkbox" checked={!!filters.superhost} onChange={e=>setFilters(f=>({...f, superhost:e.target.checked}))}/><span>Superhôte</span></label>
-                <label className="inline-flex items-center gap-2"><input type="checkbox" checked={!!filters.guest_favorite} onChange={e=>setFilters(f=>({...f, guest_favorite:e.target.checked}))}/><span>Coup de cœur</span></label>
+        <div className="p-3 bg-white border-b space-y-4">
+            {/* Filtres géographiques */}
+            <div className="space-y-2">
+                <div className="font-medium text-gray-700">📍 Localisation</div>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                    <MultiSelect
+                        options={locationOptions.cities}
+                        values={filters.city ? filters.city.split(',') : []}
+                        onChange={cities => setFilters(f => ({ ...f, city: cities.join(',') || undefined }))}
+                        placeholder="Villes"
+                        className=""
+                    />
+                    <MultiSelect
+                        options={locationOptions.departments}
+                        values={filters.department ? filters.department.split(',') : []}
+                        onChange={departments => setFilters(f => ({ ...f, department: departments.join(',') || undefined }))}
+                        placeholder="Départements"
+                        className=""
+                    />
+                    <MultiSelect
+                        options={locationOptions.regions}
+                        values={filters.region ? filters.region.split(',') : []}
+                        onChange={regions => setFilters(f => ({ ...f, region: regions.join(',') || undefined }))}
+                        placeholder="Régions"
+                        className=""
+                    />
+                    <MultiSelect
+                        options={locationOptions.countries}
+                        values={filters.country ? filters.country.split(',') : []}
+                        onChange={countries => setFilters(f => ({ ...f, country: countries.join(',') || undefined }))}
+                        placeholder="Pays"
+                        className=""
+                    />
+                    <input 
+                        className="px-3 py-2 border rounded-lg" 
+                        placeholder="Recherche générale" 
+                        value={filters.q || ''} 
+                        onChange={e => setFilters(f => ({ ...f, q: e.target.value }))} 
+                    />
+                </div>
             </div>
 
+            {/* Filtres numériques */}
+            <div className="space-y-2">
+                <div className="font-medium text-gray-700">🔢 Critères</div>
+                <div className="grid sm:grid-cols-3 lg:grid-cols-8 gap-2">
+                    <div className="lg:col-span-2 grid grid-cols-2 gap-2">
+                        <input type="number" className="px-3 py-2 border rounded-lg" placeholder="Prix min" value={filters.price_min || ''} onChange={e => setFilters(f => ({ ...f, price_min: e.target.value }))} />
+                        <input type="number" className="px-3 py-2 border rounded-lg" placeholder="Prix max" value={filters.price_max || ''} onChange={e => setFilters(f => ({ ...f, price_max: e.target.value }))} />
+                    </div>
+                    <select className="px-3 py-2 border rounded-lg" value={filters.rating_min || ''} onChange={e => setFilters(f => ({ ...f, rating_min: e.target.value }))}>
+                        <option value="">Note min</option>
+                        {ratingOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                    </select>
+                    <select className="px-3 py-2 border rounded-lg" value={filters.reviews_min || ''} onChange={e => setFilters(f => ({ ...f, reviews_min: e.target.value }))}>
+                        <option value="">Avis min</option>
+                        {reviewsOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                    </select>
+                    <select className="px-3 py-2 border rounded-lg" value={filters.bedrooms_min || ''} onChange={e => setFilters(f => ({ ...f, bedrooms_min: e.target.value }))}>
+                        <option value="">Chambres min</option>
+                        {bedroomsOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                    </select>
+                    <select className="px-3 py-2 border rounded-lg" value={filters.beds_min || ''} onChange={e => setFilters(f => ({ ...f, beds_min: e.target.value }))}>
+                        <option value="">Lits min</option>
+                        {bedsOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                    </select>
+                    <select className="px-3 py-2 border rounded-lg" value={filters.bathrooms_min || ''} onChange={e => setFilters(f => ({ ...f, bathrooms_min: e.target.value }))}>
+                        <option value="">Sdb min</option>
+                        {bathroomsOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                    </select>
+                    <select className="px-3 py-2 border rounded-lg" value={filters.guests_min || ''} onChange={e => setFilters(f => ({ ...f, guests_min: e.target.value }))}>
+                        <option value="">Voyageurs min</option>
+                        {guestsOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                    </select>
+                </div>
+                <div className="flex gap-4 text-sm">
+                    <label className="inline-flex items-center gap-2">
+                        <input type="checkbox" checked={!!filters.superhost} onChange={e => setFilters(f => ({ ...f, superhost: e.target.checked }))} />
+                        <span>Superhôte</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2">
+                        <input type="checkbox" checked={!!filters.guest_favorite} onChange={e => setFilters(f => ({ ...f, guest_favorite: e.target.checked }))} />
+                        <span>Coup de cœur</span>
+                    </label>
+                </div>
+            </div>
+
+            {/* Amenities regroupées */}
             <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                    <div className="font-medium">Amenities</div>
+                    <div className="font-medium text-gray-700">🏠 Équipements</div>
                     <div className="flex items-center gap-3 text-sm">
-                        <label className="inline-flex items-center gap-2"><input type="radio" name="amode" checked={(filters.amenities_mode||'any')==='any'} onChange={()=>setFilters(f=>({...f, amenities_mode:'any'}))}/> <span>Au moins un</span></label>
-                        <label className="inline-flex items-center gap-2"><input type="radio" name="amode" checked={(filters.amenities_mode||'any')==='all'} onChange={()=>setFilters(f=>({...f, amenities_mode:'all'}))}/> <span>Tous</span></label>
+                        <label className="inline-flex items-center gap-2">
+                            <input type="radio" name="amode" checked={(filters.amenities_mode || 'any') === 'any'} onChange={() => setFilters(f => ({ ...f, amenities_mode: 'any' }))} />
+                            <span>Au moins un</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2">
+                            <input type="radio" name="amode" checked={(filters.amenities_mode || 'any') === 'all'} onChange={() => setFilters(f => ({ ...f, amenities_mode: 'all' }))} />
+                            <span>Tous</span>
+                        </label>
                     </div>
                 </div>
-                <div className="flex flex-wrap gap-2 max-h-40 overflow-auto p-1 border rounded-lg">
-                    {amenities.map(a => (
-                        <button key={a.id} type="button" onClick={()=>toggleAmenity(a.name)} className={`text-sm px-2 py-1 rounded-full border ${amSelected.includes(a.name) ? 'bg-black text-white border-black' : 'bg-white hover:bg-gray-50'}`}>
-                            {a.name}
-                        </button>
-                    ))}
+                
+                {/* Équipements sélectionnés */}
+                {amSelected.length > 0 && (
+                    <div className="space-y-1">
+                        <div className="text-sm font-medium text-gray-600">
+                            Sélectionnés ({amSelected.length})
+                        </div>
+                        <div className="flex flex-wrap gap-1 p-2 bg-gray-50 border rounded-lg max-h-20 overflow-auto">
+                            {amSelected.map(amenityName => (
+                                <button
+                                    key={amenityName}
+                                    type="button"
+                                    onClick={() => toggleAmenity(amenityName)}
+                                    className="inline-flex items-center gap-1 text-xs px-2 py-1 bg-black text-white rounded-full hover:bg-gray-800"
+                                    title="Cliquer pour désélectionner"
+                                >
+                                    {amenityName}
+                                    <span className="text-xs">×</span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                )}
+                
+                <div className="border rounded-lg">
+                    {/* Header avec toggle pour réduire/agrandir la section complète */}
+                    <button
+                        type="button"
+                        onClick={() => setAmenitiesExpanded(!amenitiesExpanded)}
+                        className="w-full flex items-center justify-between p-2 border-b bg-gray-50 hover:bg-gray-100 transition-colors"
+                    >
+                        <span className="text-sm font-medium">Choisir des équipements</span>
+                        <span className="text-sm text-gray-500">{amenitiesExpanded ? '▲' : '▼'}</span>
+                    </button>
+                    
+                    {amenitiesExpanded && (
+                        <div className="space-y-1">
+                            {/* Contrôles pour tous les groupes */}
+                            <div className="flex items-center justify-between p-2 border-b bg-gray-25">
+                                <span className="text-xs text-gray-600">Gérer les groupes :</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setExpandedGroups(prev => {
+                                        const allExpanded = Object.keys(groupedAmenities).every(key => prev[key])
+                                        const newState = {}
+                                        Object.keys(groupedAmenities).forEach(key => {
+                                            newState[key] = !allExpanded
+                                        })
+                                        return newState
+                                    })}
+                                    className="text-xs text-blue-600 hover:text-blue-800"
+                                >
+                                    {Object.keys(groupedAmenities).every(key => expandedGroups[key]) ? 'Tout réduire' : 'Tout développer'}
+                                </button>
+                            </div>
+                            
+                            <div className="max-h-48 overflow-auto">
+                                {Object.entries(groupedAmenities).map(([groupName, groupAmenities]) => (
+                                    <div key={groupName}>
+                                        <button
+                                            type="button"
+                                            onClick={() => toggleGroup(groupName)}
+                                            className="w-full flex items-center justify-between p-2 text-left hover:bg-gray-50 text-sm"
+                                        >
+                                            <span>{groupName} ({groupAmenities.length})</span>
+                                            <span className="text-xs text-gray-500">{expandedGroups[groupName] ? '−' : '+'}</span>
+                                        </button>
+                                        {expandedGroups[groupName] && (
+                                            <div className="px-4 pb-2 bg-gray-25">
+                                                <div className="flex flex-wrap gap-1">
+                                                    {groupAmenities.map(a => (
+                                                        <button
+                                                            key={a.id}
+                                                            type="button"
+                                                            onClick={() => toggleAmenity(a.name)}
+                                                            className={`text-xs px-2 py-1 rounded-full border transition-colors ${amSelected.includes(a.name) ? 'bg-blue-100 text-blue-800 border-blue-300' : 'bg-white hover:bg-gray-100 border-gray-300'}`}
+                                                        >
+                                                            {a.name}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                 </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 pt-2">
-                <button onClick={()=>{ setFilters(f=>({...f, amenities: amSelected})); apply(); }} className="px-3 py-2 rounded-lg bg-black text-white">Appliquer</button>
-                <button onClick={()=>{ setFilters({}); setFilters(f=>({...f, amenities: []})); apply(); }} className="px-3 py-2 rounded-lg border">Réinitialiser</button>
+            <div className="flex items-center justify-between gap-2 pt-2 border-t">
+                <button 
+                    onClick={() => { setFilters(f => ({ ...f, amenities: amSelected })); apply(); }} 
+                    className="px-4 py-2 rounded-lg bg-black text-white font-medium"
+                >
+                    Appliquer les filtres
+                </button>
+                <button 
+                    onClick={() => { setFilters({}); setAmSelected([]); apply(); }} 
+                    className="px-4 py-2 rounded-lg border font-medium"
+                >
+                    Réinitialiser
+                </button>
             </div>
         </div>
     )
@@ -418,29 +794,55 @@ export default function App() {
                 const targetPage = Math.floor(itemIndex / perPage) + 1
                 
                 if (targetPage !== page) {
-                    // Changer de page
-                    setPage(targetPage)
-                    
-                    // Attendre que la nouvelle page soit chargée, puis scroller
-                    setTimeout(() => {
-                        const container = document.querySelector('.overflow-auto.p-3.space-y-3') ||
-                                         document.querySelector('[class*="overflow-auto"]') ||
-                                         listRef.current
-                        const newEl = document.getElementById(`listing-${listingId}`)
+                    // En vue carte, changement de page en AJAX sans recharger
+                    if (view === 'map') {
+                        // Changer de page silencieusement
+                        setPage(targetPage)
+                        
+                        // Attendre le chargement AJAX, puis scroller
+                        setTimeout(() => {
+                            const container = document.querySelector('.overflow-auto.p-3.space-y-3') ||
+                                             document.querySelector('[class*="overflow-auto"]') ||
+                                             listRef.current
+                            const newEl = document.getElementById(`listing-${listingId}`)
 
-                        if (newEl && container) {
-                            const containerRect = container.getBoundingClientRect()
-                            const elRect = newEl.getBoundingClientRect()
-                            const currentScrollTop = container.scrollTop
-                            const targetScrollTop = currentScrollTop + (elRect.top - containerRect.top) - 20
-                            
-                            container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' })
-                            
-                            // Effet visuel
-                            newEl.classList.add('ring-2', 'ring-blue-500', 'rounded-xl')
-                            setTimeout(() => newEl.classList.remove('ring-2', 'ring-blue-500'), 2000)
-                        }
-                    }, 500) // Délai pour laisser le temps au composant de se recharger
+                            if (newEl && container) {
+                                const containerRect = container.getBoundingClientRect()
+                                const elRect = newEl.getBoundingClientRect()
+                                const currentScrollTop = container.scrollTop
+                                const targetScrollTop = currentScrollTop + (elRect.top - containerRect.top) - 20
+                                
+                                container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' })
+                                
+                                // Effet visuel
+                                newEl.classList.add('ring-2', 'ring-blue-500', 'rounded-xl')
+                                setTimeout(() => newEl.classList.remove('ring-2', 'ring-blue-500'), 2000)
+                            }
+                        }, 300) // Délai réduit pour l'AJAX
+                    } else {
+                        // En vue liste/grille, changement normal avec rechargement
+                        setPage(targetPage)
+                        
+                        setTimeout(() => {
+                            const container = document.querySelector('.overflow-auto.p-3.space-y-3') ||
+                                             document.querySelector('[class*="overflow-auto"]') ||
+                                             listRef.current
+                            const newEl = document.getElementById(`listing-${listingId}`)
+
+                            if (newEl && container) {
+                                const containerRect = container.getBoundingClientRect()
+                                const elRect = newEl.getBoundingClientRect()
+                                const currentScrollTop = container.scrollTop
+                                const targetScrollTop = currentScrollTop + (elRect.top - containerRect.top) - 20
+                                
+                                container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' })
+                                
+                                // Effet visuel
+                                newEl.classList.add('ring-2', 'ring-blue-500', 'rounded-xl')
+                                setTimeout(() => newEl.classList.remove('ring-2', 'ring-blue-500'), 2000)
+                            }
+                        }, 500)
+                    }
                 }
             } else {
                 // Logement non trouvé (ne devrait pas arriver si les filtres sont cohérents)
@@ -485,13 +887,13 @@ export default function App() {
         const p = { sort_field: sortField, sort_dir: sortDir, page, per_page: perPage, images_preview: 5 }
         for (const [k,v] of Object.entries(applied)) {
             if (v === '' || v == null) continue
-            if (k === 'amenities' && Array.isArray(v) && v.length) p[k] = v.join(',')
+            if (k === 'amenities' && Array.isArray(v) && v.length) p[k] = v.join('||')
             else p[k] = v
         }
         return p
     }, [applied, sortField, sortDir, page, perPage])
 
-    const { items, total, loading } = useListings(params)
+    const { items, total, loading } = useListings(params, view === 'map')
     const geo = useGeo(applied)
 
     const applyFilters = () => { setPage(1) }
@@ -519,15 +921,44 @@ export default function App() {
             {!loading && view === 'list' && <ListView items={items} />}
             {!loading && view === 'grid' && <GridView items={items} />}
             {!loading && view === 'map' && (
-                <div className="grid grid-cols-12">
-                    <div className="col-span-12 lg:col-span-7 order-2 lg:order-1"><MapView points={geo} onSelect={handleSelectOnMap} /></div>
-                    <div className="col-span-12 lg:col-span-5 order-1 lg:order-2 max-h-[calc(100vh-56px)] overflow-auto p-3 space-y-3">
-                        {items.map(item => <ListingCard key={item.id} item={item} />)}
+                <div className="lg:grid lg:grid-cols-12 lg:gap-4 p-3">
+                    {/* Mobile: Carte en premier, Desktop: Carte à gauche */}
+                    <div className="lg:col-span-7 order-1">
+                        <MapView points={geo} onSelect={handleSelectOnMap} />
+                    </div>
+                    
+                    {/* Liste des logements */}
+                    <div className="lg:col-span-5 order-2 mt-4 lg:mt-0">
+                        {/* Desktop: hauteur fixe avec scroll, Mobile: hauteur normale */}
+                        <div className="lg:max-h-[650px] lg:overflow-auto space-y-3">
+                            {items.map(item => <ListingCard key={item.id} item={item} />)}
+                        </div>
                     </div>
                 </div>
             )}
 
-            {!loading && <Pagination page={page} perPage={perPage} total={total} onChange={setPage} />}
+            {!loading && view !== 'map' && <Pagination page={page} perPage={perPage} total={total} onChange={setPage} />}
+            {!loading && view === 'map' && (
+                <div className="flex items-center justify-center gap-2 p-3 bg-white border-t">
+                    <button 
+                        className="px-3 py-2 border rounded" 
+                        onClick={() => setPage(Math.max(1, page - 1))} 
+                        disabled={page <= 1}
+                    >
+                        ← Page précédente
+                    </button>
+                    <span className="text-sm text-gray-600">
+                        Page {page} ({items.length} résultats sur {total})
+                    </span>
+                    <button 
+                        className="px-3 py-2 border rounded" 
+                        onClick={() => setPage(Math.min(Math.ceil(total / perPage), page + 1))} 
+                        disabled={page >= Math.ceil(total / perPage)}
+                    >
+                        Page suivante →
+                    </button>
+                </div>
+            )}
         </div>
     )
 }
