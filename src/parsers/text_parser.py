@@ -1,7 +1,40 @@
 """Text parsing utilities for extracting data from listing cards."""
 
+import html
 import re
 from typing import Dict, Optional
+
+
+def clean_text(text: str) -> str:
+    """Clean text by removing HTML entities, non-breaking spaces, and normalizing whitespace.
+    
+    Parameters
+    ----------
+    text : str
+        The text to clean.
+        
+    Returns
+    -------
+    str
+        The cleaned text.
+    """
+    if not text:
+        return text
+    
+    # Decode HTML entities (including &nbsp;)
+    text = html.unescape(text)
+    
+    # Replace non-breaking spaces and other Unicode spaces with regular spaces
+    text = text.replace('\u00a0', ' ')  # Non-breaking space
+    text = text.replace('\u2009', ' ')  # Thin space
+    text = text.replace('\u202f', ' ')  # Narrow no-break space
+    text = text.replace('\xa0', ' ')    # Another non-breaking space encoding
+    
+    # Normalize multiple spaces to single space
+    text = re.sub(r'\s+', ' ', text)
+    
+    # Strip leading/trailing whitespace
+    return text.strip()
 
 
 def parse_listing_element(text: str) -> Dict[str, Optional[str]]:
@@ -22,6 +55,8 @@ def parse_listing_element(text: str) -> Dict[str, Optional[str]]:
     dict
         A dictionary with optional ``price``, ``rating`` and ``reviewsCount``.
     """
+    # Clean the text first
+    text = clean_text(text)
     result: Dict[str, Optional[str]] = {}
     
     # Extract price before the word "pour" (e.g. "1531 € pour 7 nuits")

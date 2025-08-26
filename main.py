@@ -35,6 +35,7 @@ from typing import List, Optional
 from src.core.scraper import run_scraper, update_existing_listings_details
 from src.utils.data_manager import DataManager
 from src.utils.sqlite_data_manager import SQLiteDataManager
+from src.utils.url_normalizer import normalize_airbnb_url
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -230,8 +231,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             )
         else:
             # Normal scraping mode
+            # Normalize the URL before scraping
+            normalized_url = normalize_airbnb_url(args.url)
+            print(f"Normalized search URL: {normalized_url}")
+            
             run_scraper(
-                args.url,
+                normalized_url,
                 args.output,
                 args.headless,
                 args.max_pages,

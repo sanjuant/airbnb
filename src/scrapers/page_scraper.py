@@ -5,7 +5,7 @@ from typing import List, Optional
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
 from ..models.listing import Listing, Location
-from ..parsers.text_parser import parse_listing_element
+from ..parsers.text_parser import parse_listing_element, clean_text
 from ..parsers.location_parser import parse_location_string, enrich_location_with_french_api
 from .detail_scraper import scrape_listing_details
 
@@ -93,7 +93,7 @@ def scrape_listings_from_page(page, fetch_details: bool = False, max_retries: in
                 url_meta = card.query_selector('meta[itemprop="url"]')
                 name_meta = card.query_selector('meta[itemprop="name"]')
                 url = url_meta.get_attribute('content') if url_meta else None
-                title = name_meta.get_attribute('content') if name_meta else None
+                title = clean_text(name_meta.get_attribute('content')) if name_meta else None
                 
                 # Derive ID from the URL (the /rooms/<id> path)
                 listing_id: Optional[str] = None
@@ -103,7 +103,7 @@ def scrape_listings_from_page(page, fetch_details: bool = False, max_retries: in
                         listing_id = match.group(1)
                 
                 # Parse details from inner text
-                text = card.inner_text()
+                text = clean_text(card.inner_text())
                 info = parse_listing_element(text)
                 
                 # Check if price extraction failed
@@ -155,7 +155,7 @@ def scrape_listings_from_page(page, fetch_details: bool = False, max_retries: in
                     # Also check for specific badge elements
                     badge_elements = card.query_selector_all('span:has-text("Coup de cœur"), span:has-text("Coup de coeur"), [style*="formatted-badge"]')
                     for badge in badge_elements:
-                        badge_text = badge.inner_text().lower()
+                        badge_text = clean_text(badge.inner_text()).lower()
                         if "coup de" in badge_text and "voyageurs" in badge_text:
                             guest_favorite = True
                             break

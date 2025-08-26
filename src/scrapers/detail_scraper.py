@@ -3,6 +3,8 @@
 import re
 from typing import Dict, Optional
 
+from ..parsers.text_parser import clean_text
+
 
 def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
     """Scrape detailed information from an individual listing page.
@@ -45,7 +47,7 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
             pass
 
         # Get all text content from the page to parse accommodation details
-        page_text = page.inner_text('body')
+        page_text = clean_text(page.inner_text('body'))
 
         # Parse guests
         guests_match = re.search(r'(\d+)\s*(?:voyageurs?|guests?)', page_text, re.IGNORECASE)
@@ -79,7 +81,7 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
         try:
             location_div = page.query_selector('[data-section-id="LOCATION_DEFAULT"] section > div:nth-of-type(2)')
             if location_div:
-                location_text = (location_div.inner_text() or "").strip()
+                location_text = clean_text(location_div.inner_text() or "")
                 if location_text and not ("Se connecter ou s'inscrire" in location_text):
                     details["location"] = location_text
         except:
@@ -97,7 +99,7 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
             for pattern in location_patterns:
                 location_match = re.search(pattern, page_text, re.MULTILINE | re.DOTALL)
                 if location_match:
-                    location_text = location_match.group(1).strip()
+                    location_text = clean_text(location_match.group(1))
                     if not ("Se connecter ou s'inscrire" in location_text):
                         details['location'] = location_text
                         break
@@ -112,11 +114,11 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
             for selector in location_selectors:
                 location_element = page.query_selector(selector)
                 if location_element:
-                    title_text = location_element.inner_text()
+                    title_text = clean_text(location_element.inner_text())
                     # Extract location after "à" or "in"
                     location_match = re.search(r'(?:à|in)\s+([^,]+(?:,[^,]+)*)', title_text, re.IGNORECASE)
                     if location_match:
-                        details['location'] = location_match.group(1).strip()
+                        details['location'] = clean_text(location_match.group(1))
                         break
 
             # If location not found in title, try breadcrumb or other elements
@@ -124,7 +126,7 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
                 breadcrumb_elements = page.query_selector_all('[data-testid="breadcrumb"] a, nav a')
                 if breadcrumb_elements and len(breadcrumb_elements) > 1:
                     # Usually the location is in the second-to-last breadcrumb item
-                    details['location'] = breadcrumb_elements[-2].inner_text()
+                    details['location'] = clean_text(breadcrumb_elements[-2].inner_text())
 
         # Extract images from the detail page, focusing on HERO_DEFAULT section
         images = []
@@ -180,7 +182,7 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
                 # Look for div elements that contain amenity names
                 amenity_divs = amenities_section.query_selector_all('div > div > div')
                 for div in amenity_divs:
-                    amenity_text = div.inner_text().strip()
+                    amenity_text = clean_text(div.inner_text())
                     # Filter out empty text, buttons, header text, and unavailable amenities
                     if (amenity_text and 
                         not amenity_text.startswith('Ce que propose') and
@@ -188,8 +190,7 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
                         not amenity_text.startswith('Afficher') and
                         not amenity_text.startswith('Show') and
                         not amenity_text.startswith('Indisponible') and
-                        len(amenity_text) > 1 and
-                        amenity_text not in [' ', '\n', '\t']):
+                        len(amenity_text) > 1):
                         amenities.append(amenity_text)
         except Exception:
             pass

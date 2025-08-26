@@ -114,14 +114,15 @@ def parse_location_string(location_str: str, enrich_with_api: bool = True) -> Lo
         city = parts[0]
         country = "France"  # Assume France if not specified
     
-    # Try to enrich missing data with French API if enabled
+    # Always try to enrich with French API for France to get accurate department/region data
     if enrich_with_api and city and country and country.lower() in ['france', 'fr']:
-        if not department or not region:
-            enriched_data = enrich_location_with_french_api(city)
-            if not department:
-                department = enriched_data.get('department')
-            if not region:
-                region = enriched_data.get('region')
+        enriched_data = enrich_location_with_french_api(city)
+        # Always use API data for department (more reliable)
+        if enriched_data.get('department'):
+            department = enriched_data.get('department')
+        # Use API data for region to ensure consistent formatting (with hyphens)
+        if enriched_data.get('region'):
+            region = enriched_data.get('region')
     
     return Location(
         city=city,
