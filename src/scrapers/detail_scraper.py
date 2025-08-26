@@ -2,8 +2,10 @@
 
 import re
 from typing import Dict, Optional
+from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
 from ..parsers.text_parser import clean_text
+from .page_scraper import normalize_image_url
 
 
 def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
@@ -165,12 +167,16 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
                 if src and 'muscache.com/im/pictures/' in src:
                     images.append(src)
         
-        # Remove duplicates while preserving order
-        unique_images = []
+        # Normalize images to 480px width and remove duplicates based on base URL
+        normalized_images = {}
         for img in images:
-            if img not in unique_images:
-                unique_images.append(img)
+            normalized_url = normalize_image_url(img, width=480)
+            # Use the base path as key to avoid duplicates of same image with different sizes
+            base_path = normalized_url.split('?')[0] if '?' in normalized_url else normalized_url
+            if base_path not in normalized_images:
+                normalized_images[base_path] = normalized_url
         
+        unique_images = list(normalized_images.values())
         details['images'] = unique_images
 
         # Extract amenities from AMENITIES_DEFAULT section (only visible ones)
