@@ -299,7 +299,6 @@ function ListView({ items }) {
 function MapView({ points, onSelect }) {
     const items = points.filter(p => p.lat != null && p.lng != null)
     
-    // Debug pour mobile
     console.log(`MapView: ${points.length} points total, ${items.length} avec coordonnées GPS`)
     
     return (
@@ -314,11 +313,6 @@ function MapView({ points, onSelect }) {
                 <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap"/>
                 <FitBounds points={items} />
                 
-                {/* Marqueur de test pour debug mobile */}
-                <Marker position={[46.5, 2.5]} icon={markerIcon}>
-                    <Popup>Marqueur de test - centre France</Popup>
-                </Marker>
-                
                 {items.map(p => (
                     <Marker
                         key={p.id}
@@ -332,11 +326,11 @@ function MapView({ points, onSelect }) {
                                 <div className="font-medium mt-1">{p.title}</div>
                                 <div className="text-sm">{p.price_amount != null ? `${p.price_amount} €` : ''}</div>
                                 <a
-  className="inline-flex items-center gap-1 mt-2 text-sm text-blue-600 hover:underline"
-  href={p.url} target="_blank" rel="noreferrer"
->
-  Voir sur Airbnb <span aria-hidden>↗︎</span>
-</a>
+                                    className="inline-flex items-center gap-1 mt-2 text-sm text-blue-600 hover:underline"
+                                    href={p.url} target="_blank" rel="noreferrer"
+                                >
+                                    Voir sur Airbnb <span aria-hidden>↗︎</span>
+                                </a>
                             </div>
                         </Popup>
                     </Marker>
@@ -743,6 +737,112 @@ function SortBar({ sortField, setSortField, sortDir, setSortDir }) {
     )
 }
 
+function SelectedListingCard({ listing, onClose }) {
+    if (!listing) return null
+    
+    const { id, title, url, price_amount, price_currency, rating, reviews_count, guests, bedrooms, beds, bathrooms, city, department, region, images = [], amenities = [] } = listing
+    
+    return (
+        <div className="bg-white border rounded-xl overflow-hidden shadow-lg">
+            <div className="flex items-center justify-between p-3 border-b">
+                <h3 className="font-semibold text-lg">Logement sélectionné</h3>
+                <button 
+                    onClick={onClose}
+                    className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100"
+                    title="Fermer"
+                >
+                    ×
+                </button>
+            </div>
+            <div className="p-3 space-y-3">
+                <div className="h-auto">
+                    <Carousel images={images.length ? images.map(img => typeof img === 'string' ? img : img.url) : (listing.image_url ? [listing.image_url] : [])} />
+                </div>
+                <div className="space-y-2">
+                    <div className="font-medium text-lg line-clamp-2">{title}</div>
+                    <div className="text-gray-600">{[city, department, region].filter(Boolean).join(' · ')}</div>
+                    <div className="text-sm">{guests ?? '—'} voyageurs · {bedrooms ?? '—'} ch · {beds ?? '—'} lits · {bathrooms ?? '—'} sdb</div>
+                    <div className="flex flex-wrap gap-1">
+                        {amenities.slice(0, 8).map((a, i) => (
+                            <span key={i} className="text-xs bg-gray-100 px-2 py-1 rounded-full">{a}</span>
+                        ))}
+                    </div>
+                    <div className="flex justify-between items-center pt-2">
+                        <div className="font-semibold text-xl">{price_amount != null ? `${price_amount} ${price_currency || 'EUR'}` : '—'}</div>
+                        <div className="text-gray-600">{rating != null ? `★ ${Number(rating).toFixed(2)} (${reviews_count ?? 0})` : '—'}</div>
+                    </div>
+                    {url && (
+                        <div className="pt-2">
+                            <a
+                                href={url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+                            >
+                                Voir sur Airbnb <span aria-hidden>↗︎</span>
+                            </a>
+                        </div>
+                    )}
+                </div>
+            </div>
+        </div>
+    )
+}
+
+function MapViewContainer({ geo }) {
+    const [selectedListing, setSelectedListing] = useState(null)
+    const [loading, setLoading] = useState(false)
+    
+    const handleSelectOnMap = async (listingId) => {
+        if (loading) return
+        
+        setLoading(true)
+        try {
+            const response = await axios.get(`${API}/api/listings/${listingId}`)
+            setSelectedListing(response.data)
+        } catch (error) {
+            console.error('Erreur lors du chargement du logement:', error)
+            const fallbackListing = geo.find(g => g.id === listingId)
+            if (fallbackListing) {
+                setSelectedListing(fallbackListing)
+            }
+        } finally {
+            setLoading(false)
+        }
+    }
+    
+    const handleCloseCard = () => {
+        setSelectedListing(null)
+    }
+    
+    return (
+        <div className="grid lg:grid-cols-2 gap-4 p-3">
+            <div className="order-2 lg:order-1">
+                <MapView points={geo} onSelect={handleSelectOnMap} />
+            </div>
+            <div className="order-1 lg:order-2 space-y-4">
+                {loading && (
+                    <div className="bg-white border rounded-xl p-6 text-center">
+                        <div className="text-gray-500">Chargement du logement...</div>
+                    </div>
+                )}
+                {!loading && selectedListing && (
+                    <SelectedListingCard 
+                        listing={selectedListing} 
+                        onClose={handleCloseCard} 
+                    />
+                )}
+                {!loading && !selectedListing && (
+                    <div className="bg-gray-50 border-2 border-dashed border-gray-300 rounded-xl p-6 text-center">
+                        <div className="text-gray-500 mb-2">📍 Cliquez sur un marqueur</div>
+                        <div className="text-sm text-gray-400">Sélectionnez un logement sur la carte pour voir ses détails ici</div>
+                    </div>
+                )}
+            </div>
+        </div>
+    )
+}
+
 function Pagination({ page, perPage, total, onChange }) {
     const totalPages = Math.max(1, Math.ceil(total / perPage))
     const go = (p) => onChange(Math.min(totalPages, Math.max(1, p)))
@@ -937,45 +1037,9 @@ export default function App() {
 
             {!loading && view === 'list' && <ListView items={items} />}
             {!loading && view === 'grid' && <GridView items={items} />}
-            {!loading && view === 'map' && (
-                <div className="lg:grid lg:grid-cols-12 lg:gap-4 p-3">
-                    {/* Mobile: Carte en premier, Desktop: Carte à gauche */}
-                    <div className="lg:col-span-7 order-1">
-                        <MapView points={geo} onSelect={handleSelectOnMap} />
-                    </div>
-                    
-                    {/* Liste des logements */}
-                    <div className="lg:col-span-5 order-2 mt-4 lg:mt-0">
-                        {/* Desktop: hauteur fixe avec scroll, Mobile: hauteur normale */}
-                        <div className="lg:max-h-[650px] lg:overflow-auto space-y-3">
-                            {items.map(item => <ListingCard key={item.id} item={item} />)}
-                        </div>
-                    </div>
-                </div>
-            )}
+            {!loading && view === 'map' && <MapViewContainer geo={geo} />}
 
             {!loading && view !== 'map' && <Pagination page={page} perPage={perPage} total={total} onChange={setPage} />}
-            {!loading && view === 'map' && (
-                <div className="flex items-center justify-center gap-2 p-3 bg-white border-t">
-                    <button 
-                        className="px-3 py-2 border rounded" 
-                        onClick={() => setPage(Math.max(1, page - 1))} 
-                        disabled={page <= 1}
-                    >
-                        ← Page précédente
-                    </button>
-                    <span className="text-sm text-gray-600">
-                        Page {page} ({items.length} résultats sur {total})
-                    </span>
-                    <button 
-                        className="px-3 py-2 border rounded" 
-                        onClick={() => setPage(Math.min(Math.ceil(total / perPage), page + 1))} 
-                        disabled={page >= Math.ceil(total / perPage)}
-                    >
-                        Page suivante →
-                    </button>
-                </div>
-            )}
         </div>
     )
 }
