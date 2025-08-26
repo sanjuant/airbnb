@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import axios from 'axios'
 import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet'
 import L from 'leaflet'
+import 'leaflet-gesture-handling'
+import 'leaflet-gesture-handling/dist/leaflet-gesture-handling.css'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
@@ -64,13 +66,14 @@ function useGeo(filters) {
     return items
 }
 
-function FitBounds({ points }) {
+function FitBounds({ points, disabled = false }) {
     const map = useMap()
     useEffect(() => {
+        if (disabled) return // Ne pas recentrer si désactivé
         const coords = points.filter(p => p.lat != null && p.lng != null).map(p => [p.lat, p.lng])
         if (!coords.length) return
         map.fitBounds(L.latLngBounds(coords).pad(0.2))
-    }, [points])
+    }, [points, disabled])
     return null
 }
 
@@ -242,7 +245,13 @@ function MapView({ points, onSelect }) {
     const items = points.filter(p => p.lat != null && p.lng != null)
     return (
         <div className="h-[calc(100vh-56px)]">
-            <MapContainer center={[46.5, 2.5]} zoom={6} scrollWheelZoom className="h-full w-full">
+            <MapContainer 
+                center={[46.5, 2.5]} 
+                zoom={6} 
+                scrollWheelZoom={false}
+                gestureHandling={true}
+                className="h-full w-full"
+            >
                 <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap"/>
                 <FitBounds points={items} />
                 {items.map(p => (
@@ -365,9 +374,85 @@ export default function App() {
     const [sortDir, setSortDir] = useState('asc')
     const [page, setPage] = useState(1)
     const [perPage, setPerPage] = useState(24)
+    const [mapKeepFocus, setMapKeepFocus] = useState(false) // État pour préserver le focus de la carte
 
     const listRef = useRef(null)
+    
+    const handleFindAndNavigateToListing = async (listingId) => {
+        try {
+            // Récupérer tous les résultats par petits lots
+            const searchParams = { ...params }
+            delete searchParams.page
+            delete searchParams.per_page
+            
+            let allItems = []
+            let currentPage = 1
+            const batchSize = 100 // Taille de lot acceptable
+            
+            // Faire plusieurs appels pour récupérer tous les résultats
+            while (true) {
+                const batchParams = { ...searchParams, page: currentPage, per_page: batchSize }
+                const response = await axios.get(`${API}/api/listings`, { 
+                    params: batchParams,
+                    timeout: 10000
+                })
+                
+                const batchItems = response.data.items || []
+                const total = response.data.total || 0
+                
+                allItems = allItems.concat(batchItems)
+                
+                // Si on a moins que la taille de lot ou qu'on a tout récupéré, on s'arrête
+                if (batchItems.length < batchSize || allItems.length >= total) {
+                    break
+                }
+                
+                currentPage++
+            }
+            
+            // Trouver l'index du logement
+            const itemIndex = allItems.findIndex(item => item.id === listingId)
+            
+            if (itemIndex !== -1) {
+                // Calculer la page où se trouve le logement
+                const targetPage = Math.floor(itemIndex / perPage) + 1
+                
+                if (targetPage !== page) {
+                    // Changer de page
+                    setPage(targetPage)
+                    
+                    // Attendre que la nouvelle page soit chargée, puis scroller
+                    setTimeout(() => {
+                        const container = document.querySelector('.overflow-auto.p-3.space-y-3') ||
+                                         document.querySelector('[class*="overflow-auto"]') ||
+                                         listRef.current
+                        const newEl = document.getElementById(`listing-${listingId}`)
+
+                        if (newEl && container) {
+                            const containerRect = container.getBoundingClientRect()
+                            const elRect = newEl.getBoundingClientRect()
+                            const currentScrollTop = container.scrollTop
+                            const targetScrollTop = currentScrollTop + (elRect.top - containerRect.top) - 20
+                            
+                            container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' })
+                            
+                            // Effet visuel
+                            newEl.classList.add('ring-2', 'ring-blue-500', 'rounded-xl')
+                            setTimeout(() => newEl.classList.remove('ring-2', 'ring-blue-500'), 2000)
+                        }
+                    }, 500) // Délai pour laisser le temps au composant de se recharger
+                }
+            } else {
+                // Logement non trouvé (ne devrait pas arriver si les filtres sont cohérents)
+                console.warn('❌ Logement non trouvé dans les résultats filtrés:', listingId)
+            }
+        } catch (error) {
+            console.error('❌ Erreur lors de la recherche du logement:', error)
+        }
+    }
+
     const handleSelectOnMap = (listingId) => {
+
         const container = document.querySelector('.overflow-auto.p-3.space-y-3') || 
                          document.querySelector('[class*="overflow-auto"]') ||
                          listRef.current
@@ -385,37 +470,11 @@ export default function App() {
             // Effet visuel temporaire
             el.classList.add('ring-2', 'ring-blue-500', 'rounded-xl')
             setTimeout(() => el.classList.remove('ring-2', 'ring-blue-500'), 2000)
-        } else if (container && !el) {
-            // L'élément n'est pas dans la liste actuelle
-            // Trouver le point correspondant dans la liste geo pour obtenir le titre
-            const point = geo.find(p => p.id === listingId)
-            const title = point ? point.title : `Logement ${listingId}`
-            
-            // Créer une notification temporaire
-            const notification = document.createElement('div')
-            notification.className = 'fixed top-20 right-4 bg-blue-600 text-white px-4 py-2 rounded-lg shadow-lg z-50 max-w-sm'
-            notification.innerHTML = `
-                <div class="flex items-start gap-2">
-                    <div class="flex-1">
-                        <div class="font-medium text-sm">Logement non affiché</div>
-                        <div class="text-xs opacity-90 mt-1">${title}</div>
-                        <div class="text-xs opacity-75 mt-1">Ce logement n'est pas sur la page actuelle</div>
-                    </div>
-                    <button class="text-white/80 hover:text-white text-lg leading-none">&times;</button>
-                </div>
-            `
-            
-            document.body.appendChild(notification)
-            
-            // Supprimer la notification après 4 secondes ou au clic
-            const removeNotification = () => {
-                if (notification.parentNode) {
-                    notification.remove()
-                }
-            }
-            
-            notification.querySelector('button').addEventListener('click', removeNotification)
-            setTimeout(removeNotification, 4000)
+        } else if (!el) {
+            // L'élément n'est pas dans la liste actuelle - chercher la bonne page
+            handleFindAndNavigateToListing(listingId)
+        } else {
+            console.log('❌ Container non trouvé')
         }
     }
 
