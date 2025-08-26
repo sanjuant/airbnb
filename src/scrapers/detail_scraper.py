@@ -68,7 +68,7 @@ def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
             details['bathrooms'] = bathrooms_match.group(1).replace(",", ".")
 
         # Parse price from detail page (similar to main page logic)
-        price_match = re.search(r"(\d[\d\s\xa0]*€)\s+pour", page_text, re.IGNORECASE)
+        price_match = re.search(r"(\d[\d\s\xa0]*€)[\s\xa0]+pour[\s\xa0]\d+[\s\xa0]nuits", page_text, re.IGNORECASE)
         if price_match:
             amount = price_match.group(1).replace("\xa0", "").replace(" ", "").replace(" ", "")
             # Remove euro symbol for amount and leave it in currency
