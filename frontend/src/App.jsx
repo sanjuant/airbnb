@@ -386,7 +386,7 @@ function ListingCard({ item }) {
                             href={url}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-sm text-blue-600 hover:underline"
+                            className="inline-flex items-center gap-1 px-3 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition-colors visited:text-white"
                         >
                             Voir sur Airbnb <span aria-hidden>↗︎</span>
                         </a>
@@ -396,10 +396,10 @@ function ListingCard({ item }) {
                             href={getGoogleMapsUrl(item.latitude, item.longitude, title)}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-sm text-green-600 hover:underline"
+                            className="inline-flex items-center gap-1 px-3 py-2 bg-green-600 text-white text-sm rounded-lg hover:bg-green-700 transition-colors visited:text-white"
                             title="Ouvrir dans Google Maps"
                         >
-                            📍 Google Maps
+                            Google Maps 📍
                         </a>
                     )}
                 </div>
@@ -445,7 +445,7 @@ function ListView({ items }) {
                                         href={item.url}
                                         target="_blank"
                                         rel="noreferrer"
-                                        className="inline-flex items-center gap-1 text-sm text-blue-600 hover:underline"
+                                        className="inline-flex items-center gap-1 px-3 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition-colors visited:text-white"
                                     >
                                         Voir sur Airbnb <span aria-hidden>↗︎</span>
                                     </a>
@@ -455,10 +455,10 @@ function ListView({ items }) {
                                         href={getGoogleMapsUrl(item.latitude, item.longitude, item.title)}
                                         target="_blank"
                                         rel="noreferrer"
-                                        className="inline-flex items-center gap-1 text-sm text-green-600 hover:underline"
+                                        className="inline-flex items-center gap-1 px-3 py-2 bg-green-600 text-white text-sm rounded-lg hover:bg-green-700 transition-colors visited:text-white"
                                         title="Ouvrir dans Google Maps"
                                     >
-                                        📍 Google Maps
+                                        Google Maps 📍
                                     </a>
                                 )}
                             </div>
@@ -510,7 +510,7 @@ function MapView({ points, onSelect }) {
                                 </div>
                                 <div className="flex items-center gap-2 flex-wrap mt-2">
                                     <a
-                                        className="inline-flex items-center gap-1 text-sm text-blue-600 hover:underline"
+                                        className="inline-flex items-center gap-1 px-2 py-1 bg-blue-600 text-white text-xs rounded hover:bg-blue-700 transition-colors visited:text-white"
                                         href={p.url} target="_blank" rel="noreferrer"
                                     >
                                         Voir sur Airbnb <span aria-hidden>↗︎</span>
@@ -520,10 +520,10 @@ function MapView({ points, onSelect }) {
                                             href={getGoogleMapsUrl(p.lat, p.lng, p.title)}
                                             target="_blank"
                                             rel="noreferrer"
-                                            className="inline-flex items-center gap-1 text-sm text-green-600 hover:underline"
+                                            className="inline-flex items-center gap-1 px-2 py-1 bg-green-600 text-white text-xs rounded hover:bg-green-700 transition-colors visited:text-white"
                                             title="Ouvrir dans Google Maps"
                                         >
-                                            📍 Google Maps
+                                            Google Maps 📍
                                         </a>
                                     )}
                                 </div>
@@ -993,7 +993,7 @@ function SelectedListingCard({ listing, onClose }) {
                                 href={url}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+                                className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors visited:text-white"
                             >
                                 Voir sur Airbnb <span aria-hidden>↗︎</span>
                             </a>
@@ -1003,10 +1003,10 @@ function SelectedListingCard({ listing, onClose }) {
                                 href={getGoogleMapsUrl(listing.latitude, listing.longitude, title)}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="inline-flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
+                                className="inline-flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors visited:text-white"
                                 title="Ouvrir dans Google Maps"
                             >
-                                📍 Google Maps
+                                Google Maps 📍
                             </a>
                         )}
                     </div>
