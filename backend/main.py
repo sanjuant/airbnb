@@ -158,6 +158,9 @@ def list_listings(
         # booléens
         guest_favorite: Optional[bool] = None,
         superhost: Optional[bool] = None,
+        # filtres de tendance des prix
+        price_increased: Optional[bool] = None,
+        price_decreased: Optional[bool] = None,
         # amenities
         amenities: Optional[str] = Query(None, description="Liste de noms d'amenities séparés par '||'"),
         amenities_mode: Literal["any","all"] = "any",
@@ -262,6 +265,12 @@ def list_listings(
     if superhost is not None:
         where.append("l.superhost = :superhost")
         params["superhost"] = 1 if superhost else 0
+
+    # Filtres de tendance des prix
+    if price_increased is not None and price_increased:
+        where.append("l.price_amount > l.price_min AND l.price_min IS NOT NULL")
+    if price_decreased is not None and price_decreased:
+        where.append("l.price_amount < l.price_max AND l.price_max IS NOT NULL")
 
     # Filtre amenities (par noms)
     am_list: List[str] = []
@@ -422,6 +431,9 @@ def geo_points(
         # booléens
         guest_favorite: Optional[bool] = None,
         superhost: Optional[bool] = None,
+        # filtres de tendance des prix
+        price_increased: Optional[bool] = None,
+        price_decreased: Optional[bool] = None,
         # amenities
         amenities: Optional[str] = Query(None, description="Liste de noms d'amenities séparés par '||'"),
         amenities_mode: Literal["any","all"] = "any",
@@ -518,6 +530,12 @@ def geo_points(
     if superhost is not None:
         where.append("l.superhost = :superhost")
         params["superhost"] = 1 if superhost else 0
+
+    # Filtres de tendance des prix
+    if price_increased is not None and price_increased:
+        where.append("l.price_amount > l.price_min AND l.price_min IS NOT NULL")
+    if price_decreased is not None and price_decreased:
+        where.append("l.price_amount < l.price_max AND l.price_max IS NOT NULL")
 
     # Filtre amenities (par noms)
     am_list: List[str] = []

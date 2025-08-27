@@ -793,6 +793,16 @@ function Filters({ filters, setFilters, apply }) {
                         <span>Coup de cœur</span>
                     </label>
                 </div>
+                <div className="flex gap-4 text-sm">
+                    <label className="inline-flex items-center gap-2">
+                        <input type="checkbox" checked={!!filters.price_increased} onChange={e => setFilters(f => ({ ...f, price_increased: e.target.checked }))} />
+                        <span>📈 Prix en hausse</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2">
+                        <input type="checkbox" checked={!!filters.price_decreased} onChange={e => setFilters(f => ({ ...f, price_decreased: e.target.checked }))} />
+                        <span>📉 Prix en baisse</span>
+                    </label>
+                </div>
             </div>
 
             {/* Amenities regroupées */}
@@ -1107,6 +1117,8 @@ function useUrlFilters() {
         if (urlParams.get('guests_min')) newFilters.guests_min = urlParams.get('guests_min')
         if (urlParams.get('superhost')) newFilters.superhost = urlParams.get('superhost') === 'true'
         if (urlParams.get('guest_favorite')) newFilters.guest_favorite = urlParams.get('guest_favorite') === 'true'
+        if (urlParams.get('price_increased')) newFilters.price_increased = urlParams.get('price_increased') === 'true'
+        if (urlParams.get('price_decreased')) newFilters.price_decreased = urlParams.get('price_decreased') === 'true'
         if (urlParams.get('amenities')) newFilters.amenities = urlParams.get('amenities').split('||').filter(Boolean)
         if (urlParams.get('amenities_mode')) newFilters.amenities_mode = urlParams.get('amenities_mode')
         
