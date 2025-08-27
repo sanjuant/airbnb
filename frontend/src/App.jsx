@@ -864,11 +864,98 @@ function Pagination({ page, perPage, total, onChange }) {
     )
 }
 
+// Hook pour gérer les filtres dans l'URL
+function useUrlFilters() {
+    const [filters, setFiltersState] = useState({ amenities: [], amenities_mode: 'any' })
+    const [view, setViewState] = useState('grid')
+    const [sortField, setSortFieldState] = useState('price_amount')
+    const [sortDir, setSortDirState] = useState('asc')
+    
+    // Lire les paramètres depuis l'URL au premier chargement
+    useEffect(() => {
+        const urlParams = new URLSearchParams(window.location.search)
+        const newFilters = { amenities: [], amenities_mode: 'any' }
+        
+        // Restaurer les filtres depuis l'URL
+        if (urlParams.get('city')) newFilters.city = urlParams.get('city')
+        if (urlParams.get('region')) newFilters.region = urlParams.get('region')
+        if (urlParams.get('department')) newFilters.department = urlParams.get('department')
+        if (urlParams.get('country')) newFilters.country = urlParams.get('country')
+        if (urlParams.get('q')) newFilters.q = urlParams.get('q')
+        if (urlParams.get('price_min')) newFilters.price_min = urlParams.get('price_min')
+        if (urlParams.get('price_max')) newFilters.price_max = urlParams.get('price_max')
+        if (urlParams.get('rating_min')) newFilters.rating_min = urlParams.get('rating_min')
+        if (urlParams.get('reviews_min')) newFilters.reviews_min = urlParams.get('reviews_min')
+        if (urlParams.get('bedrooms_min')) newFilters.bedrooms_min = urlParams.get('bedrooms_min')
+        if (urlParams.get('beds_min')) newFilters.beds_min = urlParams.get('beds_min')
+        if (urlParams.get('bathrooms_min')) newFilters.bathrooms_min = urlParams.get('bathrooms_min')
+        if (urlParams.get('guests_min')) newFilters.guests_min = urlParams.get('guests_min')
+        if (urlParams.get('superhost')) newFilters.superhost = urlParams.get('superhost') === 'true'
+        if (urlParams.get('guest_favorite')) newFilters.guest_favorite = urlParams.get('guest_favorite') === 'true'
+        if (urlParams.get('amenities')) newFilters.amenities = urlParams.get('amenities').split('||').filter(Boolean)
+        if (urlParams.get('amenities_mode')) newFilters.amenities_mode = urlParams.get('amenities_mode')
+        
+        setFiltersState(newFilters)
+        if (urlParams.get('view')) setViewState(urlParams.get('view'))
+        if (urlParams.get('sort')) setSortFieldState(urlParams.get('sort'))
+        if (urlParams.get('dir')) setSortDirState(urlParams.get('dir'))
+    }, [])
+    
+    // Fonction pour mettre à jour l'URL
+    const updateUrl = (newFilters, newView, newSort, newDir) => {
+        const urlParams = new URLSearchParams()
+        
+        // Ajouter les filtres non vides à l'URL
+        Object.entries(newFilters).forEach(([key, value]) => {
+            if (value === '' || value == null || (Array.isArray(value) && !value.length)) return
+            if (key === 'amenities' && Array.isArray(value)) {
+                urlParams.set(key, value.join('||'))
+            } else if (value !== undefined && value !== null && value !== '') {
+                urlParams.set(key, String(value))
+            }
+        })
+        
+        if (newView !== 'grid') urlParams.set('view', newView)
+        if (newSort !== 'price_amount') urlParams.set('sort', newSort)  
+        if (newDir !== 'asc') urlParams.set('dir', newDir)
+        
+        const newUrl = window.location.pathname + (urlParams.toString() ? '?' + urlParams.toString() : '')
+        window.history.replaceState({}, '', newUrl)
+    }
+    
+    const setFilters = (newFilters) => {
+        if (typeof newFilters === 'function') {
+            setFiltersState(prev => {
+                const updated = newFilters(prev)
+                updateUrl(updated, view, sortField, sortDir)
+                return updated
+            })
+        } else {
+            setFiltersState(newFilters)
+            updateUrl(newFilters, view, sortField, sortDir)
+        }
+    }
+    
+    const setView = (newView) => {
+        setViewState(newView)
+        updateUrl(filters, newView, sortField, sortDir)
+    }
+    
+    const setSortField = (newSort) => {
+        setSortFieldState(newSort)
+        updateUrl(filters, view, newSort, sortDir)
+    }
+    
+    const setSortDir = (newDir) => {
+        setSortDirState(newDir)
+        updateUrl(filters, view, sortField, newDir)
+    }
+    
+    return { filters, setFilters, view, setView, sortField, setSortField, sortDir, setSortDir }
+}
+
 export default function App() {
-    const [view, setView] = useState('grid')
-    const [filters, setFilters] = useState({ amenities: [], amenities_mode: 'any' })
-    const [sortField, setSortField] = useState('price_amount')
-    const [sortDir, setSortDir] = useState('asc')
+    const { filters, setFilters, view, setView, sortField, setSortField, sortDir, setSortDir } = useUrlFilters()
     const [page, setPage] = useState(1)
     const [perPage, setPerPage] = useState(24)
     const [mapKeepFocus, setMapKeepFocus] = useState(false) // État pour préserver le focus de la carte
