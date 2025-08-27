@@ -181,70 +181,70 @@ function PriceDetails({ priceAmount, priceMin, priceMax, priceCurrency = 'EUR', 
     if (displayMode) {
         // Mode compact
         return (
-            <div className="flex items-center gap-2">
-                <div className="flex flex-col items-start gap-1">
-                    <span className="font-semibold">{priceAmount} {currency}</span>
-                    <div className="flex items-center gap-2 text-xs">
-                        {trend && (
-                            <span className={`px-2 py-1 rounded-full ${trend.color}`}>
-                                {trend.label}
-                            </span>
-                        )}
-                        <span className="text-gray-500" title={`Prix observés entre ${priceMin} et ${priceMax} ${currency}`}>
-                            Fourchette: {priceMin}-{priceMax} {currency}
-                        </span>
-                    </div>
+            <div className="flex flex-col items-start gap-1">
+                <div className="flex items-center gap-1">
+                    <span className="font-semibold text-xl">{priceAmount} {currency}</span>
+                    {allowToggle && (
+                        <button
+                            onClick={() => setIsCompact(!isCompact)}
+                            className="p-1 text-xs text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded ml-1"
+                            title="Afficher les détails"
+                        >
+                            📊
+                        </button>
+                    )}
                 </div>
-                {allowToggle && (
-                    <button
-                        onClick={() => setIsCompact(!isCompact)}
-                        className="ml-2 p-1 text-xs text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded"
-                        title="Afficher les détails"
-                    >
-                        📊
-                    </button>
-                )}
+                <div className="flex items-center gap-2 text-xs">
+                    {trend && (
+                        <span className={`px-2 py-1 rounded-full ${trend.color}`}>
+                            {trend.label}
+                        </span>
+                    )}
+                    <span className="text-gray-500" title={`Prix observés entre ${priceMin} et ${priceMax} ${currency}`}>
+                        Fourchette: {priceMin}-{priceMax} {currency}
+                    </span>
+                </div>
             </div>
         )
     }
     
     // Mode détaillé
     return (
-        <div className="flex items-start gap-2">
-            <div className="flex flex-col gap-2">
-                <div className="font-semibold text-xl">{priceAmount} {currency}</div>
-                <div className="text-sm space-y-1">
-                    <div className="flex items-center justify-between">
-                        <span className="text-gray-600">Prix minimum:</span>
-                        <span className="font-medium text-green-600">{priceMin} {currency}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                        <span className="text-gray-600">Prix maximum:</span>
-                        <span className="font-medium text-red-600">{priceMax} {currency}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                        <span className="text-gray-600">Variation:</span>
-                        <span className="font-medium">±{variation} {currency} ({variationPercent}%)</span>
-                    </div>
-                    {trend && (
-                        <div className="flex items-center justify-between">
-                            <span className="text-gray-600">Position actuelle:</span>
-                            <span className={`text-xs px-2 py-1 rounded-full ${trend.color}`}>
-                                {trend.label}
-                            </span>
-                        </div>
-                    )}
-                </div>
+        <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-1">
+                <span className="font-semibold text-xl">{priceAmount} {currency}</span>
+                {allowToggle && (
+                    <button
+                        onClick={() => setIsCompact(!isCompact)}
+                        className="p-1 text-xs text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded ml-1"
+                        title="Mode compact"
+                    >
+                        📋
+                    </button>
+                )}
             </div>
-            {allowToggle && (
-                <button
-                    onClick={() => setIsCompact(!isCompact)}
-                    className="p-1 text-xs text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded"
-                    title="Mode compact"
-                >
-                    📋
-                </button>
-            )}
+            <div className="text-sm space-y-1">
+                <div className="flex items-center justify-between">
+                    <span className="text-gray-600">Prix minimum:</span>
+                    <span className="font-medium text-green-600">{priceMin} {currency}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                    <span className="text-gray-600">Prix maximum:</span>
+                    <span className="font-medium text-red-600">{priceMax} {currency}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                    <span className="text-gray-600">Variation:</span>
+                    <span className="font-medium">±{variation} {currency} ({variationPercent}%)</span>
+                </div>
+                {trend && (
+                    <div className="flex items-center justify-between">
+                        <span className="text-gray-600">Position actuelle:</span>
+                        <span className={`text-xs px-2 py-1 rounded-full ${trend.color}`}>
+                            {trend.label}
+                        </span>
+                    </div>
+                )}
+            </div>
         </div>
     )
 }
