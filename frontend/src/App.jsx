@@ -98,9 +98,11 @@ function useListings(params, isMapView = false) {
     return data
 }
 
-function useGeo(filters) {
+function useGeo(filters, enabled = true) {
     const [items, setItems] = useState([])
     useEffect(() => {
+        if (!enabled) return
+        
         // Construire les paramètres pour l'endpoint /api/geo avec tous les filtres
         const params = { limit: 2000 }
         
@@ -117,7 +119,7 @@ function useGeo(filters) {
         axios.get(`${API}/api/geo`, { params })
             .then(r => setItems(r.data.items || []))
             .catch(() => setItems([]))
-    }, [JSON.stringify(filters)]) // Surveiller tous les filtres
+    }, [JSON.stringify(filters), enabled]) // Surveiller tous les filtres et l'état enabled
     return items
 }
 
@@ -133,6 +135,137 @@ function FitBounds({ points, disabled = false }) {
         setHasInitialized(true) // Marquer comme initialisé
     }, [points, disabled, hasInitialized, map])
     return null
+}
+
+// Fonction utilitaire pour formatter l'affichage des prix avec fourchette
+function formatPriceDisplay(priceAmount, priceMin, priceMax, priceCurrency = 'EUR') {
+    if (priceAmount == null) return '—'
+    
+    const currency = priceCurrency || 'EUR'
+    const currentPrice = `${priceAmount} ${currency}`
+    
+    // Si pas d'information sur les prix min/max, afficher seulement le prix actuel
+    if (priceMin == null || priceMax == null) {
+        return currentPrice
+    }
+    
+    // Si le prix n'a pas varié, afficher seulement le prix actuel
+    if (priceMin === priceMax || Math.abs(priceMin - priceMax) < 0.01) {
+        return currentPrice
+    }
+    
+    // Retourner juste le prix actuel, les détails seront dans un composant séparé
+    return currentPrice
+}
+
+// Composant pour afficher les détails de prix avec une meilleure présentation
+function PriceDetails({ priceAmount, priceMin, priceMax, priceCurrency = 'EUR', compact = false, allowToggle = false }) {
+    const [isCompact, setIsCompact] = useState(compact)
+    
+    if (priceAmount == null) return <span className="text-gray-500">—</span>
+    
+    const currency = priceCurrency || 'EUR'
+    const hasVariation = priceMin != null && priceMax != null && Math.abs(priceMin - priceMax) > 0.01
+    
+    if (!hasVariation) {
+        return <span className="font-semibold">{priceAmount} {currency}</span>
+    }
+    
+    const variation = priceMax - priceMin
+    const variationPercent = Math.round((variation / priceMin) * 100)
+    const trend = getPriceTrend(priceAmount, priceMin, priceMax)
+    
+    // Utiliser isCompact au lieu de compact pour la logique d'affichage
+    const displayMode = allowToggle ? isCompact : compact
+    
+    if (displayMode) {
+        // Mode compact
+        return (
+            <div className="flex items-center gap-2">
+                <div className="flex flex-col items-start gap-1">
+                    <span className="font-semibold">{priceAmount} {currency}</span>
+                    <div className="flex items-center gap-2 text-xs">
+                        {trend && (
+                            <span className={`px-2 py-1 rounded-full ${trend.color}`}>
+                                {trend.label}
+                            </span>
+                        )}
+                        <span className="text-gray-500" title={`Prix observés entre ${priceMin} et ${priceMax} ${currency}`}>
+                            Fourchette: {priceMin}-{priceMax} {currency}
+                        </span>
+                    </div>
+                </div>
+                {allowToggle && (
+                    <button
+                        onClick={() => setIsCompact(!isCompact)}
+                        className="ml-2 p-1 text-xs text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded"
+                        title="Afficher les détails"
+                    >
+                        📊
+                    </button>
+                )}
+            </div>
+        )
+    }
+    
+    // Mode détaillé
+    return (
+        <div className="flex items-start gap-2">
+            <div className="flex flex-col gap-2">
+                <div className="font-semibold text-xl">{priceAmount} {currency}</div>
+                <div className="text-sm space-y-1">
+                    <div className="flex items-center justify-between">
+                        <span className="text-gray-600">Prix minimum:</span>
+                        <span className="font-medium text-green-600">{priceMin} {currency}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                        <span className="text-gray-600">Prix maximum:</span>
+                        <span className="font-medium text-red-600">{priceMax} {currency}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                        <span className="text-gray-600">Variation:</span>
+                        <span className="font-medium">±{variation} {currency} ({variationPercent}%)</span>
+                    </div>
+                    {trend && (
+                        <div className="flex items-center justify-between">
+                            <span className="text-gray-600">Position actuelle:</span>
+                            <span className={`text-xs px-2 py-1 rounded-full ${trend.color}`}>
+                                {trend.label}
+                            </span>
+                        </div>
+                    )}
+                </div>
+            </div>
+            {allowToggle && (
+                <button
+                    onClick={() => setIsCompact(!isCompact)}
+                    className="p-1 text-xs text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded"
+                    title="Mode compact"
+                >
+                    📋
+                </button>
+            )}
+        </div>
+    )
+}
+
+// Fonction utilitaire pour créer un lien Google Maps
+function getGoogleMapsUrl(lat, lng, title) {
+    if (!lat || !lng) return null
+    return `https://www.google.com/maps/place/${lat},${lng}/@${lat},${lng},14z`
+}
+
+// Fonction pour obtenir l'indicateur de tendance des prix
+function getPriceTrend(priceAmount, priceMin, priceMax) {
+    if (priceAmount == null || priceMin == null || priceMax == null) return null
+    if (Math.abs(priceMin - priceMax) < 0.01) return null
+    
+    const range = priceMax - priceMin
+    const currentPosition = (priceAmount - priceMin) / range
+    
+    if (currentPosition <= 0.2) return { type: 'low', label: 'Prix bas', color: 'text-green-600 bg-green-100' }
+    if (currentPosition >= 0.8) return { type: 'high', label: 'Prix élevé', color: 'text-red-600 bg-red-100' }
+    return { type: 'average', label: 'Prix moyen', color: 'text-blue-600 bg-blue-100' }
 }
 
 function Carousel({ images = [] }) {
@@ -221,7 +354,9 @@ function Carousel({ images = [] }) {
 }
 
 function ListingCard({ item }) {
-    const { id, title, url, price_amount, price_currency, rating, reviews_count, guests, bedrooms, beds, bathrooms, city, department, region, images = [], amenities = [] } = item
+    const { id, title, url, price_amount, price_min, price_max, price_currency, rating, reviews_count, guests, bedrooms, beds, bathrooms, city, department, region, images = [], amenities = [] } = item
+    const priceTrend = getPriceTrend(price_amount, price_min, price_max)
+    
     return (
         <div className="flex flex-col border rounded-xl overflow-hidden hover:shadow transition bg-white" id={`listing-${id}`}>
             <Carousel images={images.length ? images : (item.image_url ? [item.image_url] : [])} />
@@ -235,11 +370,18 @@ function ListingCard({ item }) {
                     ))}
                 </div>
                 <div className="flex justify-between items-center pt-1">
-                    <div className="font-semibold">{price_amount != null ? `${price_amount} ${price_currency || 'EUR'}` : '—'}</div>
+                    <PriceDetails 
+                        priceAmount={price_amount} 
+                        priceMin={price_min} 
+                        priceMax={price_max} 
+                        priceCurrency={price_currency} 
+                        compact={true}
+                        allowToggle={true}
+                    />
                     <div className="text-sm text-gray-600">{rating != null ? `★ ${Number(rating).toFixed(2)} (${reviews_count ?? 0})` : '—'}</div>
                 </div>
-                {url && (
-                    <div className="pt-2">
+                <div className="pt-2 flex items-center gap-2 flex-wrap">
+                    {url && (
                         <a
                             href={url}
                             target="_blank"
@@ -248,8 +390,19 @@ function ListingCard({ item }) {
                         >
                             Voir sur Airbnb <span aria-hidden>↗︎</span>
                         </a>
-                    </div>
-                )}
+                    )}
+                    {item.latitude && item.longitude && (
+                        <a
+                            href={getGoogleMapsUrl(item.latitude, item.longitude, title)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-sm text-green-600 hover:underline"
+                            title="Ouvrir dans Google Maps"
+                        >
+                            📍 Google Maps
+                        </a>
+                    )}
+                </div>
             </div>
         </div>
     )
@@ -276,11 +429,18 @@ function ListView({ items }) {
                                 {item.amenities?.slice(0,8).map((a, i) => <span key={i} className="text-xs bg-gray-100 px-2 py-1 rounded-full">{a}</span>)}
                             </div>
                             <div className="flex items-center gap-4 mt-auto">
-                                <div className="font-semibold">{item.price_amount != null ? `${item.price_amount} ${item.price_currency || 'EUR'}` : '—'}</div>
+                                <PriceDetails 
+                                    priceAmount={item.price_amount} 
+                                    priceMin={item.price_min} 
+                                    priceMax={item.price_max} 
+                                    priceCurrency={item.price_currency} 
+                                    compact={true}
+                                    allowToggle={true}
+                                />
                                 <div className="text-sm text-gray-600">{item.rating != null ? `★ ${Number(item.rating).toFixed(2)} (${item.reviews_count ?? 0})` : '—'}</div>
                             </div>
-                            {item.url && (
-                                <div className="mt-2">
+                            <div className="mt-2 flex items-center gap-2 flex-wrap">
+                                {item.url && (
                                     <a
                                         href={item.url}
                                         target="_blank"
@@ -289,8 +449,19 @@ function ListView({ items }) {
                                     >
                                         Voir sur Airbnb <span aria-hidden>↗︎</span>
                                     </a>
-                                </div>
-                            )}
+                                )}
+                                {item.latitude && item.longitude && (
+                                    <a
+                                        href={getGoogleMapsUrl(item.latitude, item.longitude, item.title)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1 text-sm text-green-600 hover:underline"
+                                        title="Ouvrir dans Google Maps"
+                                    >
+                                        📍 Google Maps
+                                    </a>
+                                )}
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -327,13 +498,35 @@ function MapView({ points, onSelect }) {
                             <div className="w-56">
                                 {p.image_url && <img src={p.image_url} className="w-full h-28 object-cover rounded" loading="lazy" alt="" />}
                                 <div className="font-medium mt-1">{p.title}</div>
-                                <div className="text-sm">{p.price_amount != null ? `${p.price_amount} €` : ''}</div>
-                                <a
-                                    className="inline-flex items-center gap-1 mt-2 text-sm text-blue-600 hover:underline"
-                                    href={p.url} target="_blank" rel="noreferrer"
-                                >
-                                    Voir sur Airbnb <span aria-hidden>↗︎</span>
-                                </a>
+                                <div className="text-sm">
+                                    <PriceDetails 
+                                        priceAmount={p.price_amount} 
+                                        priceMin={p.price_min} 
+                                        priceMax={p.price_max} 
+                                        priceCurrency={p.price_currency || 'EUR'} 
+                                        compact={true}
+                                        allowToggle={true}
+                                    />
+                                </div>
+                                <div className="flex items-center gap-2 flex-wrap mt-2">
+                                    <a
+                                        className="inline-flex items-center gap-1 text-sm text-blue-600 hover:underline"
+                                        href={p.url} target="_blank" rel="noreferrer"
+                                    >
+                                        Voir sur Airbnb <span aria-hidden>↗︎</span>
+                                    </a>
+                                    {p.lat && p.lng && (
+                                        <a
+                                            href={getGoogleMapsUrl(p.lat, p.lng, p.title)}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="inline-flex items-center gap-1 text-sm text-green-600 hover:underline"
+                                            title="Ouvrir dans Google Maps"
+                                        >
+                                            📍 Google Maps
+                                        </a>
+                                    )}
+                                </div>
                             </div>
                         </Popup>
                     </Marker>
@@ -743,7 +936,8 @@ function SortBar({ sortField, setSortField, sortDir, setSortDir }) {
 function SelectedListingCard({ listing, onClose }) {
     if (!listing) return null
     
-    const { id, title, url, price_amount, price_currency, rating, reviews_count, guests, bedrooms, beds, bathrooms, city, department, region, images = [], amenities = [] } = listing
+    const { id, title, url, price_amount, price_min, price_max, price_currency, rating, reviews_count, guests, bedrooms, beds, bathrooms, city, department, region, images = [], amenities = [] } = listing
+    const priceTrend = getPriceTrend(price_amount, price_min, price_max)
     
     return (
         <div className="bg-white border rounded-xl overflow-hidden shadow-lg">
@@ -770,12 +964,21 @@ function SelectedListingCard({ listing, onClose }) {
                             <span key={i} className="text-xs bg-gray-100 px-2 py-1 rounded-full">{a}</span>
                         ))}
                     </div>
-                    <div className="flex justify-between items-center pt-2">
-                        <div className="font-semibold text-xl">{price_amount != null ? `${price_amount} ${price_currency || 'EUR'}` : '—'}</div>
-                        <div className="text-gray-600">{rating != null ? `★ ${Number(rating).toFixed(2)} (${reviews_count ?? 0})` : '—'}</div>
+                    <div className="flex justify-between items-start pt-2">
+                        <PriceDetails 
+                            priceAmount={price_amount} 
+                            priceMin={price_min} 
+                            priceMax={price_max} 
+                            priceCurrency={price_currency} 
+                            compact={false} 
+                            allowToggle={true}
+                        />
+                        <div className="text-gray-600 text-right">
+                            {rating != null ? `★ ${Number(rating).toFixed(2)} (${reviews_count ?? 0})` : '—'}
+                        </div>
                     </div>
-                    {url && (
-                        <div className="pt-2">
+                    <div className="pt-2 flex items-center gap-2 flex-wrap">
+                        {url && (
                             <a
                                 href={url}
                                 target="_blank"
@@ -784,8 +987,19 @@ function SelectedListingCard({ listing, onClose }) {
                             >
                                 Voir sur Airbnb <span aria-hidden>↗︎</span>
                             </a>
-                        </div>
-                    )}
+                        )}
+                        {listing.latitude && listing.longitude && (
+                            <a
+                                href={getGoogleMapsUrl(listing.latitude, listing.longitude, title)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
+                                title="Ouvrir dans Google Maps"
+                            >
+                                📍 Google Maps
+                            </a>
+                        )}
+                    </div>
                 </div>
             </div>
         </div>
@@ -870,6 +1084,7 @@ function useUrlFilters() {
     const [view, setViewState] = useState('grid')
     const [sortField, setSortFieldState] = useState('price_amount')
     const [sortDir, setSortDirState] = useState('asc')
+    const [initialized, setInitialized] = useState(false)
     
     // Lire les paramètres depuis l'URL au premier chargement
     useEffect(() => {
@@ -899,6 +1114,7 @@ function useUrlFilters() {
         if (urlParams.get('view')) setViewState(urlParams.get('view'))
         if (urlParams.get('sort')) setSortFieldState(urlParams.get('sort'))
         if (urlParams.get('dir')) setSortDirState(urlParams.get('dir'))
+        setInitialized(true)
     }, [])
     
     // Fonction pour mettre à jour l'URL
@@ -951,11 +1167,11 @@ function useUrlFilters() {
         updateUrl(filters, view, sortField, newDir)
     }
     
-    return { filters, setFilters, view, setView, sortField, setSortField, sortDir, setSortDir }
+    return { filters, setFilters, view, setView, sortField, setSortField, sortDir, setSortDir, initialized }
 }
 
 export default function App() {
-    const { filters, setFilters, view, setView, sortField, setSortField, sortDir, setSortDir } = useUrlFilters()
+    const { filters, setFilters, view, setView, sortField, setSortField, sortDir, setSortDir, initialized } = useUrlFilters()
     const [page, setPage] = useState(1)
     const [perPage, setPerPage] = useState(24)
     const [mapKeepFocus, setMapKeepFocus] = useState(false) // État pour préserver le focus de la carte
@@ -975,7 +1191,7 @@ export default function App() {
     }, [applied, sortField, sortDir, page, perPage])
 
     const { items, total, loading } = useListings(params, view === 'map')
-    const geo = useGeo(applied)
+    const geo = useGeo(applied, initialized)
 
     const applyFilters = () => { setPage(1) }
 
