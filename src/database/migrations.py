@@ -68,6 +68,8 @@ def create_indexes() -> None:
         "CREATE INDEX IF NOT EXISTS idx_listings_session_id ON listings(session_id)",
         "CREATE INDEX IF NOT EXISTS idx_listings_rating ON listings(rating)",
         "CREATE INDEX IF NOT EXISTS idx_listings_price_amount ON listings(price_amount)",
+        "CREATE INDEX IF NOT EXISTS idx_listings_price_min ON listings(price_min)",
+        "CREATE INDEX IF NOT EXISTS idx_listings_price_max ON listings(price_max)",
         "CREATE INDEX IF NOT EXISTS idx_listings_guests ON listings(guests)",
         "CREATE INDEX IF NOT EXISTS idx_listings_bedrooms ON listings(bedrooms)",
         "CREATE INDEX IF NOT EXISTS idx_listings_guest_favorite ON listings(guest_favorite)",
@@ -86,11 +88,56 @@ def create_indexes() -> None:
         for index_sql in indexes:
             try:
                 session.execute(text(index_sql))
-                print(f"✓ Created index: {index_sql.split('idx_')[1].split(' ')[0]}")
+                print(f"Created index: {index_sql.split('idx_')[1].split(' ')[0]}")
             except Exception as e:
-                print(f"✗ Failed to create index: {e}")
+                print(f"Failed to create index: {e}")
         
         print("Index creation completed")
+
+
+def migrate_add_price_min_max() -> None:
+    """Add price_min and price_max columns to existing database.
+    
+    This migration adds the new price tracking columns and initializes them
+    with current price_amount values for existing records.
+    """
+    with session_scope() as session:
+        try:
+            # Check if columns already exist
+            result = session.execute(text("PRAGMA table_info(listings)"))
+            columns = [row[1] for row in result.fetchall()]
+            
+            if 'price_min' in columns and 'price_max' in columns:
+                print("price_min and price_max columns already exist")
+                return
+            
+            # Add the columns if they don't exist
+            if 'price_min' not in columns:
+                session.execute(text("ALTER TABLE listings ADD COLUMN price_min REAL"))
+                print("Added price_min column")
+            
+            if 'price_max' not in columns:
+                session.execute(text("ALTER TABLE listings ADD COLUMN price_max REAL"))
+                print("Added price_max column")
+            
+            session.commit()
+            
+            # Initialize price_min and price_max with current price_amount values
+            result = session.execute(text("""
+                UPDATE listings 
+                SET price_min = price_amount, price_max = price_amount 
+                WHERE price_amount IS NOT NULL 
+                AND (price_min IS NULL OR price_max IS NULL)
+            """))
+            rows_updated = result.rowcount
+            
+            session.commit()
+            print(f"Initialized price_min and price_max for {rows_updated} existing listings")
+            
+        except Exception as e:
+            session.rollback()
+            print(f"Migration failed: {e}")
+            raise
 
 
 def vacuum_and_analyze() -> None:
@@ -163,6 +210,7 @@ def export_data_summary() -> dict:
         "top_cities": [],
         "top_amenities": [],
         "price_range": {"min": None, "max": None, "avg": None},
+        "historical_price_range": {"absolute_min": None, "absolute_max": None, "avg_range": None},
         "rating_range": {"min": None, "max": None, "avg": None}
     }
     
@@ -206,7 +254,7 @@ def export_data_summary() -> dict:
             """))
             summary["top_amenities"] = [{"amenity": row[0], "count": row[1]} for row in result.fetchall()]
             
-            # Price statistics
+            # Price statistics (current prices)
             result = session.execute(text("""
                 SELECT MIN(price_amount), MAX(price_amount), AVG(price_amount)
                 FROM listings 
@@ -218,6 +266,20 @@ def export_data_summary() -> dict:
                     "min": price_stats[0],
                     "max": price_stats[1], 
                     "avg": round(price_stats[2], 2) if price_stats[2] else None
+                }
+            
+            # Price min/max statistics (historical tracking)
+            result = session.execute(text("""
+                SELECT MIN(price_min), MAX(price_max), AVG((price_min + price_max) / 2)
+                FROM listings 
+                WHERE price_min IS NOT NULL AND price_max IS NOT NULL
+            """))
+            price_minmax_stats = result.fetchone()
+            if price_minmax_stats:
+                summary["historical_price_range"] = {
+                    "absolute_min": price_minmax_stats[0],
+                    "absolute_max": price_minmax_stats[1],
+                    "avg_range": round(price_minmax_stats[2], 2) if price_minmax_stats[2] else None
                 }
             
             # Rating statistics
@@ -252,6 +314,7 @@ if __name__ == "__main__":
         print("  reset - Reset database (drop and recreate)")
         print("  info - Show table information")
         print("  indexes - Create performance indexes")
+        print("  migrate_prices - Add price_min and price_max columns")
         print("  optimize - Vacuum and analyze database")
         print("  stats - Show database statistics")
         print("  summary - Show data summary")
@@ -276,6 +339,8 @@ if __name__ == "__main__":
                 print(f"{table}: {data}")
         elif command == "indexes":
             create_indexes()
+        elif command == "migrate_prices":
+            migrate_add_price_min_max()
         elif command == "optimize":
             vacuum_and_analyze()
         elif command == "stats":

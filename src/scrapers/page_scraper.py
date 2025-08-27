@@ -7,44 +7,11 @@ from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 from ..models.listing import Listing, Location
 from ..parsers.text_parser import parse_listing_element, clean_text
 from ..parsers.location_parser import parse_location_string, enrich_location_with_french_api
-from .detail_scraper import scrape_listing_details
+from ..utils.image_utils import normalize_image_url as normalize_image_url_util
 
 
-def normalize_image_url(url: str, width: int = 480) -> str:
-    """Normalize image URL to use a specific width and remove duplicates.
-    
-    Parameters
-    ----------
-    url : str
-        The original image URL
-    width : int
-        The desired width (default: 480)
-        
-    Returns
-    -------
-    str
-        Normalized URL with im_w parameter set to the specified width
-    """
-    if not url or 'muscache.com/im/pictures/' not in url:
-        return url
-    
-    # Parse the URL
-    parsed = urlparse(url)
-    query_params = parse_qs(parsed.query)
-    
-    # Set the width parameter
-    query_params['im_w'] = [str(width)]
-    
-    # Remove other size-related parameters that might cause duplicates
-    params_to_remove = ['im_h', 'im_q']
-    for param in params_to_remove:
-        query_params.pop(param, None)
-    
-    # Reconstruct the URL
-    new_query = urlencode(query_params, doseq=True)
-    new_parsed = parsed._replace(query=new_query)
-    
-    return urlunparse(new_parsed)
+# Use the normalize_image_url function from utils
+normalize_image_url = normalize_image_url_util
 
 
 def scrape_listings_from_page(page, fetch_details: bool = False, max_retries: int = 5, restart_browser_callback=None) -> List[Listing]:
@@ -183,6 +150,8 @@ def scrape_listings_from_page(page, fetch_details: bool = False, max_retries: in
                 if fetch_details and url:
                     full_url = f"https://{url}" if url else None
                     if full_url:
+                        # Import locally to avoid circular import
+                        from .detail_scraper import scrape_listing_details
                         details = scrape_listing_details(page, full_url)
                         guests = int(details['guests']) if details.get('guests') else None
                         bedrooms = int(details['bedrooms']) if details.get('bedrooms') else None

@@ -43,6 +43,8 @@ SELECT
   l.title,
   l.url,
   l.price_amount,
+  l.price_min,
+  l.price_max,
   l.price_currency,
   l.price_per,
   l.rating,
@@ -582,13 +584,6 @@ def geo_points(
             return final_sql, final_params
 
         final_sql, final_params = build_final_params(sql, params)
-        
-        # Debug: afficher la requête et les paramètres
-        print(f"GEO SQL: {final_sql}")
-        print(f"GEO PARAMS: {final_params}")
-        
         rows = conn.execute(final_sql, final_params).fetchall()
-        
-        print(f"GEO RESULTS: {len(rows)} items found")
     
     return {"items": [dict(r) for r in rows]}

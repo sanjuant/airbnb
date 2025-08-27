@@ -77,6 +77,27 @@ class SQLiteDataManager(DataManager):
             session.flush()  # Get ID immediately
         return amenity
     
+    def _update_price_with_tracking(self, db_listing: DBListing, new_price_amount: float) -> None:
+        """Update price and track min/max values.
+        
+        Parameters
+        ----------
+        db_listing : DBListing
+            The database listing to update.
+        new_price_amount : float
+            The new price amount.
+        """
+        # Update current price
+        db_listing.price_amount = new_price_amount
+        
+        # Update min price if new price is lower or if min is not set
+        if db_listing.price_min is None or new_price_amount < db_listing.price_min:
+            db_listing.price_min = new_price_amount
+            
+        # Update max price if new price is higher or if max is not set
+        if db_listing.price_max is None or new_price_amount > db_listing.price_max:
+            db_listing.price_max = new_price_amount
+    
     def _convert_listing_to_db(self, listing: Listing, session_id: int) -> DBListing:
         """Convert a Listing object to database model.
         
@@ -114,6 +135,8 @@ class SQLiteDataManager(DataManager):
             title=listing.title,
             url=listing.url,
             price_amount=price_amount,
+            price_min=price_amount,  # Initialize with current price
+            price_max=price_amount,  # Initialize with current price
             price_currency=price_currency,
             price_per=price_per,
             rating=listing.rating,
@@ -255,7 +278,8 @@ class SQLiteDataManager(DataManager):
         if listing.price and listing.price.get("amount"):
             try:
                 amount_str = listing.price["amount"].replace(" ", "").replace(",", ".")
-                db_listing.price_amount = float(amount_str)
+                new_price_amount = float(amount_str)
+                self._update_price_with_tracking(db_listing, new_price_amount)
                 db_listing.price_currency = listing.price.get("currency", "EUR")
                 db_listing.price_per = listing.price.get("per", "total")
             except ValueError:
@@ -365,7 +389,8 @@ class SQLiteDataManager(DataManager):
                     if listing.price and listing.price.get("amount"):
                         try:
                             amount_str = listing.price["amount"].replace(" ", "").replace(",", ".")
-                            existing.price_amount = float(amount_str)
+                            new_price_amount = float(amount_str)
+                            self._update_price_with_tracking(existing, new_price_amount)
                             existing.price_currency = listing.price.get("currency", "EUR")
                             existing.price_per = listing.price.get("per", "total")
                         except ValueError:
@@ -601,7 +626,8 @@ class SQLiteDataManager(DataManager):
                 if listing.price and listing.price.get("amount"):
                     try:
                         amount_str = listing.price["amount"].replace(" ", "").replace(",", ".")
-                        existing.price_amount = float(amount_str)
+                        new_price_amount = float(amount_str)
+                        self._update_price_with_tracking(existing, new_price_amount)
                         existing.price_currency = listing.price.get("currency", "EUR")
                         existing.price_per = listing.price.get("per", "total")
                     except ValueError:

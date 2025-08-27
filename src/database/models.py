@@ -49,6 +49,8 @@ class Listing(Base):
     title = Column(Text)
     url = Column(Text)
     price_amount = Column(Float)
+    price_min = Column(Float)
+    price_max = Column(Float)
     price_currency = Column(String(3), default='EUR')
     price_per = Column(String(20), default='total')
     rating = Column(Float)

@@ -5,7 +5,7 @@ from typing import Dict, Optional
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
 from ..parsers.text_parser import clean_text
-from .page_scraper import normalize_image_url
+from ..utils.image_utils import normalize_image_url
 
 
 def scrape_listing_details(page, listing_url: str) -> Dict[str, Optional[str]]:
