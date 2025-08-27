@@ -1,0 +1,11 @@
+# Backend API Requirements (Production)
+# =====================================
+# Minimal dependencies for FastAPI backend only
+# Excludes scraping dependencies (camoufox, playwright)
+
+# Web framework
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+
+# Database (already used in backend)
+# SQLAlchemy not needed as we use raw sqlite3
